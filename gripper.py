@@ -1,0 +1,116 @@
+"""XR3230 gripper: a Feetech STS bus servo on a CH340 USB debug board.
+
+Hold-to-move: each step nudges the goal position toward open or closed.
+The torque cap stays on, so closing on something stalls at that force
+instead of crushing it. Needs 12V on the board's barrel jack; on USB
+power alone the servo answers but can't move.
+"""
+import serial
+from serial.tools import list_ports
+
+SERVO_ID = 1
+BAUD = 1_000_000
+
+TORQUE_LIMIT = 300    # of 1000; moved cleanly at 30% in testing (2026-11-26)
+TICKS_PER_STEP = 10   # ~44 deg/s at the 50 Hz control loop
+GOAL_SPEED = 1000     # ticks/s, comfortably faster than the stepping rate
+ACCELERATION = 50
+
+# Gripper not built yet: wide open range. Set real values once it exists.
+# Either may be the larger; step(+1) always moves toward CLOSED_TICKS.
+OPEN_TICKS = 0
+CLOSED_TICKS = 4095
+
+PING, READ, WRITE = 0x01, 0x02, 0x03
+REG_TORQUE_ENABLE = 40
+REG_ACCELERATION = 41
+REG_GOAL_POSITION = 42
+REG_GOAL_SPEED = 46
+REG_TORQUE_LIMIT = 48
+REG_PRESENT_POSITION = 56
+
+
+def packet(servo_id, instr, params=b''):
+    body = bytes([servo_id, len(params) + 2, instr]) + bytes(params)
+    return b'\xff\xff' + body + bytes([~sum(body) & 0xFF])
+
+
+def find_gripper_port(exclude):
+    """First CH340 that isn't the Mega's port."""
+    for p in list_ports.comports():
+        if p.vid == 0x1A86 and p.device != exclude:
+            return p.device
+    return None
+
+
+class Gripper:
+
+    def __init__(self, ser):
+        self.ser = ser
+        self._position = self._read_position()
+        if self._position is None:
+            raise RuntimeError("gripper servo didn't report its position")
+        self._write(REG_TORQUE_LIMIT, TORQUE_LIMIT, 2)
+        self._write(REG_ACCELERATION, ACCELERATION, 1)
+        self._write(REG_GOAL_SPEED, GOAL_SPEED, 2)
+        # Hold where it is, so a restart doesn't drop or squeeze what it's holding
+        self.goal = self._position
+        self._write(REG_GOAL_POSITION, self.goal, 2)
+        self._write(REG_TORQUE_ENABLE, 1, 1)
+
+    @classmethod
+    def connect(cls, exclude):
+        """A Gripper on the first CH340 that isn't `exclude`, or None."""
+        port = find_gripper_port(exclude)
+        if port is None:
+            print("Gripper not found: no CH340 servo board - running without it")
+            return None
+        try:
+            ser = serial.Serial(port, BAUD, timeout=0.02)
+            if not cls._xfer(ser, PING):
+                print(f"Gripper not found: no servo answered on {port} - running without it")
+                ser.close()
+                return None
+            gripper = cls(ser)
+        except Exception as e:
+            print(f"Gripper not found: {e} - running without it")
+            return None
+        print(f"Gripper on {port} at {gripper._position}")
+        return gripper
+
+    def step(self, direction):
+        """Move the goal one step toward closed (+1) or open (-1); 0 holds."""
+        if direction == 0:
+            return
+        lo, hi = sorted((OPEN_TICKS, CLOSED_TICKS))
+        toward = 1 if CLOSED_TICKS >= OPEN_TICKS else -1
+        goal = min(max(self.goal + toward * direction * TICKS_PER_STEP, lo), hi)
+        if goal != self.goal:
+            self.goal = goal
+            self._write(REG_GOAL_POSITION, goal, 2)
+
+    def position(self):
+        """Present position in ticks; the last good reading if the servo doesn't answer."""
+        pos = self._read_position()
+        if pos is not None:
+            self._position = pos
+        return self._position
+
+    @staticmethod
+    def _xfer(ser, instr, params=b'', reply_params=0):
+        """Send a packet; return the reply's params, or None on a missing or bad reply."""
+        ser.reset_input_buffer()
+        ser.write(packet(SERVO_ID, instr, params))
+        r = ser.read(6 + reply_params)
+        if len(r) < 6 + reply_params or r[:3] != bytes([0xff, 0xff, SERVO_ID]):
+            return None
+        return r[5:5 + reply_params] if reply_params else b'\x00'
+
+    def _read_position(self):
+        d = self._xfer(self.ser, READ, bytes([REG_PRESENT_POSITION, 2]), 2)
+        return None if d is None else d[0] | d[1] << 8
+
+    def _write(self, addr, value, size):
+        data = bytes([value & 0xFF, value >> 8 & 0xFF][:size])
+        if self._xfer(self.ser, WRITE, bytes([addr]) + data) is None:
+            print(f"Gripper: no reply writing {value} to register {addr}")
