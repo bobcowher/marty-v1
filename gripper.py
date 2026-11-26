@@ -5,6 +5,8 @@ The torque cap stays on, so closing on something stalls at that force
 instead of crushing it. Needs 12V on the board's barrel jack; on USB
 power alone the servo answers but can't move.
 """
+import termios
+
 import serial
 from serial.tools import list_ports
 
@@ -15,6 +17,10 @@ TORQUE_LIMIT = 300    # of 1000; moved cleanly at 30% in testing (2026-11-26)
 TICKS_PER_STEP = 10   # ~44 deg/s at the 50 Hz control loop
 GOAL_SPEED = 1000     # ticks/s, comfortably faster than the stepping rate
 ACCELERATION = 50
+# How far the goal may run ahead of where the servo actually is. Closed on
+# something, the servo stops; without this the goal keeps walking toward
+# CLOSED_TICKS, the servo stalls hard, and opening has to unwind it first.
+MAX_LEAD_TICKS = 100
 
 # Gripper not built yet: wide open range. Set real values once it exists.
 # Either may be the larger; step(+1) always moves toward CLOSED_TICKS.
@@ -47,15 +53,22 @@ class Gripper:
 
     def __init__(self, ser):
         self.ser = ser
-        self._position = self._read_position()
-        if self._position is None:
+        self._lost = False
+        pos = self._read_position()
+        if pos is None:
             raise RuntimeError("gripper servo didn't report its position")
+        self._setup(pos)
+
+    def _setup(self, pos):
+        """Cap, speed, and hold at pos. These are RAM registers: a servo reset
+        brings torque back up from EEPROM (1000), so redo this after any dropout."""
+        self._position = pos
         self._write(REG_TORQUE_LIMIT, TORQUE_LIMIT, 2)
         self._write(REG_ACCELERATION, ACCELERATION, 1)
         self._write(REG_GOAL_SPEED, GOAL_SPEED, 2)
         # Hold where it is, so a restart doesn't drop or squeeze what it's holding
-        self.goal = self._position
-        self._write(REG_GOAL_POSITION, self.goal, 2)
+        self.goal = pos
+        self._write(REG_GOAL_POSITION, pos, 2)
         self._write(REG_TORQUE_ENABLE, 1, 1)
 
     @classmethod
@@ -80,37 +93,62 @@ class Gripper:
 
     def step(self, direction):
         """Move the goal one step toward closed (+1) or open (-1); 0 holds."""
-        if direction == 0:
+        if direction == 0 or self._lost:
             return
         lo, hi = sorted((OPEN_TICKS, CLOSED_TICKS))
         toward = 1 if CLOSED_TICKS >= OPEN_TICKS else -1
-        goal = min(max(self.goal + toward * direction * TICKS_PER_STEP, lo), hi)
+        sign = toward * direction
+        goal = self.goal + sign * TICKS_PER_STEP
+        # Don't run more than MAX_LEAD_TICKS ahead of the servo in the direction
+        # we're moving, but never pull the goal back against the button either.
+        if sign > 0:
+            goal = max(self.goal, min(goal, self._position + MAX_LEAD_TICKS))
+        else:
+            goal = min(self.goal, max(goal, self._position - MAX_LEAD_TICKS))
+        goal = min(max(goal, lo), hi)
         if goal != self.goal:
             self.goal = goal
             self._write(REG_GOAL_POSITION, goal, 2)
 
     def position(self):
         """Present position in ticks; the last good reading if the servo doesn't answer."""
+        was_lost = self._lost
         pos = self._read_position()
-        if pos is not None:
-            self._position = pos
-        return self._position
+        if pos is None:
+            return self._position
+        if was_lost:
+            print(f"Gripper back at {pos} - reapplying torque cap")
+            self._lost = False
+            self._setup(pos)
+        self._position = pos
+        return pos
 
     @staticmethod
     def _xfer(ser, instr, params=b'', reply_params=0):
         """Send a packet; return the reply's params, or None on a missing or bad reply."""
-        ser.reset_input_buffer()
-        ser.write(packet(SERVO_ID, instr, params))
-        r = ser.read(6 + reply_params)
+        try:
+            ser.reset_input_buffer()
+            ser.write(packet(SERVO_ID, instr, params))
+            r = ser.read(6 + reply_params)
+        except (serial.SerialException, OSError, termios.error):
+            return None  # USB board unplugged
         if len(r) < 6 + reply_params or r[:3] != bytes([0xff, 0xff, SERVO_ID]):
             return None
         return r[5:5 + reply_params] if reply_params else b'\x00'
 
     def _read_position(self):
         d = self._xfer(self.ser, READ, bytes([REG_PRESENT_POSITION, 2]), 2)
-        return None if d is None else d[0] | d[1] << 8
+        if d is None:
+            self._mark_lost()
+            return None
+        return d[0] | d[1] << 8
 
     def _write(self, addr, value, size):
         data = bytes([value & 0xFF, value >> 8 & 0xFF][:size])
         if self._xfer(self.ser, WRITE, bytes([addr]) + data) is None:
-            print(f"Gripper: no reply writing {value} to register {addr}")
+            self._mark_lost()
+
+    def _mark_lost(self):
+        if not self._lost:
+            print("Gripper not answering - holding its last goal until it's back")
+        self._lost = True
