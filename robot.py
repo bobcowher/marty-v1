@@ -235,11 +235,15 @@ class Arm():
             json.dump({str(j): cal for j, cal in sorted(self.calibration.items())}, f, indent=2)
 
     def get_arduino_port(self):
-        """Returns first Arduino port or None"""
-        arduino_ports = [
-            p.device
-            for p in list_ports.comports()
-            if 'Arduino' in p.description or 
-               p.vid in [0x2341, 0x1A86, 0x0403]  # Arduino, CH340, FTDI
-        ]
-        return arduino_ports[0] if arduino_ports else None
+        """Returns the Arduino port or None.
+
+        Genuine Arduino boards win over generic USB-serial chips: the gripper
+        servo's bus board is a CH340 too, and must not be mistaken for the Mega.
+        """
+        ports = list_ports.comports()
+        genuine = [p.device for p in ports
+                   if p.vid == 0x2341 or 'Arduino' in (p.description or '')]
+        if genuine:
+            return genuine[0]
+        generic = [p.device for p in ports if p.vid in [0x1A86, 0x0403]]  # CH340, FTDI clones
+        return generic[0] if generic else None
