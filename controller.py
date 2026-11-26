@@ -2,6 +2,11 @@ import numpy as np
 import pygame
 import time
 
+# Logitech Dual Action. Back = 8 and Start = 9 are confirmed (main.py), so
+# L2/R2 are 6/7, not the 7/8 an older 8BitDo comment had (2026-11-26).
+GRIPPER_OPEN_BUTTON = 6   # L2
+GRIPPER_CLOSE_BUTTON = 7  # R2
+
 class Controller:
     def __init__(self, timeout=300, retry_interval=5):
         self.gripper_closed = None
@@ -77,12 +82,9 @@ class Controller:
         r1 = self.joystick.get_button(5)
         action[3] = l1 - r1  # flipped back 2026-11-13 after the wrist motor swap
 
-        # L2 (button 7) / R2 (button 8) — wrist rotation
-        # l2 = self.joystick.get_button(7)
-        # r2 = self.joystick.get_button(8)
-        # action[4] = r2 - l2  # -1, 0, or +1
-
-        # action[5] = servo step — unassigned until servo is connected
+        # L2 / R2 — gripper, hold to move: R2 closes, L2 opens
+        action[5] = (self.joystick.get_button(GRIPPER_CLOSE_BUTTON)
+                     - self.joystick.get_button(GRIPPER_OPEN_BUTTON))
 
         if np.all(action == 0):
             action = None
