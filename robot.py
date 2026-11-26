@@ -7,6 +7,8 @@ import subprocess
 import time
 import numpy as np
 
+from gripper import Gripper
+
 CALIBRATION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calibration.json')
 ENCODER_COUNTS = 4096
 
@@ -63,6 +65,9 @@ class Arm():
         # Clear any startup messages
         self.server.reset_input_buffer()
 
+        # XR3230 bus servo on its own USB board; None if it isn't plugged in
+        self.gripper = Gripper.connect(exclude=serial_interface)
+
         # Position tracking (from step counts + servo angle)
         self.position = [0, 0, 0, 0, 0, 90]
 
@@ -83,10 +88,10 @@ class Arm():
         Args:
             action: [x_speed, y_speed, z_speed, e0_speed, e1_speed, servo_step]
                     Motor speeds are delay in µs (sign = direction, smaller = faster, 0 = stopped)
-                    servo_step is discrete: -1, 0, or +1
+                    servo_step is discrete: -1 (open), 0, or +1 (close)
 
         Returns:
-            observation: current position [x, y, z, e0, e1, gripper_angle]
+            observation: current position [x, y, z, e0, e1, gripper_ticks]
         """
 
         MIN_DELAY = 200
@@ -115,19 +120,28 @@ class Arm():
 
         action_scaled = signs * delays
 
-        # Build and send command
+        if self.gripper:
+            self.gripper.step(servo_step)
+
+        # Build and send command. The 6th field was the Mega's PWM servo;
+        # the gripper is a bus servo now, so it's always 0.
         move_string = "MOVE"
         for val in action_scaled:
             move_string += " " + str(int(val))
-        move_string += " " + str(servo_step)
+        move_string += " 0"
         move_string += "\n"
 
         print(move_string)
 
         self.server.write(move_string.encode())
         self._read_state()
+        self._read_gripper()
 
         return self.position
+
+    def _read_gripper(self):
+        if self.gripper:
+            self.position[5] = self.gripper.position()
 
     def _read_state(self):
         """Read and parse any available state updates from the robot."""
@@ -151,6 +165,7 @@ class Arm():
     def get_position(self):
         """Get latest position without sending a command."""
         self._read_state()
+        self._read_gripper()
         return self.position
 
     def reset_position(self):
