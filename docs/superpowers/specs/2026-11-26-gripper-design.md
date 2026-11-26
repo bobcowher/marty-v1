@@ -60,7 +60,8 @@ stack it will be built around.
   Button numbers (6/7 vs 7/8: memory and code disagree) measured on the pad
   before wiring.
 - **Torque cap 30%** (300 of 1000) to start: it moved cleanly at 30% in testing.
-- **Rate: 10 ticks per step**, ≈ 44°/s at the 50 Hz loop.
+- **Rate: 10 ticks per step**, ≈ 44°/s at the 50 Hz loop. Bench test: too slow;
+  now 30 ticks/step (≈130°/s), and closing runs toward lower ticks.
 - **Limits are constants in `gripper.py`**, defaulting to a wide range until the
   gripper exists; set real open/closed values once it's built.
 - **Firmware left alone** this round (changed from my earlier "remove it": not

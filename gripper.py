@@ -14,18 +14,19 @@ SERVO_ID = 1
 BAUD = 1_000_000
 
 TORQUE_LIMIT = 300    # of 1000; moved cleanly at 30% in testing (2026-11-26)
-TICKS_PER_STEP = 10   # ~44 deg/s at the 50 Hz control loop
-GOAL_SPEED = 1000     # ticks/s, comfortably faster than the stepping rate
-ACCELERATION = 50
+TICKS_PER_STEP = 30   # ~130 deg/s at the 50 Hz control loop (3x the first try, 2026-11-26)
+GOAL_SPEED = 3000     # ticks/s, faster than the 1500 ticks/s stepping rate
+ACCELERATION = 150    # x100 ticks/s^2; reaches full speed in ~0.1s
 # How far the goal may run ahead of where the servo actually is. Closed on
 # something, the servo stops; without this the goal keeps walking toward
 # CLOSED_TICKS, the servo stalls hard, and opening has to unwind it first.
-MAX_LEAD_TICKS = 100
+MAX_LEAD_TICKS = 200
 
 # Gripper not built yet: wide open range. Set real values once it exists.
 # Either may be the larger; step(+1) always moves toward CLOSED_TICKS.
-OPEN_TICKS = 0
-CLOSED_TICKS = 4095
+# Closing turns the horn toward lower ticks (flipped on the bench, 2026-11-26).
+OPEN_TICKS = 4095
+CLOSED_TICKS = 0
 
 PING, READ, WRITE = 0x01, 0x02, 0x03
 REG_TORQUE_ENABLE = 40

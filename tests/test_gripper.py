@@ -1,6 +1,17 @@
 from types import SimpleNamespace
 
+import pytest
+
 import gripper
+
+
+@pytest.fixture(autouse=True)
+def fixed_tuning(monkeypatch):
+    """Pin the tunables, so tests check the logic, not today's numbers."""
+    monkeypatch.setattr(gripper, 'OPEN_TICKS', 0)
+    monkeypatch.setattr(gripper, 'CLOSED_TICKS', 4095)
+    monkeypatch.setattr(gripper, 'TICKS_PER_STEP', 10)
+    monkeypatch.setattr(gripper, 'MAX_LEAD_TICKS', 100)
 
 
 def _reply(params=b''):
