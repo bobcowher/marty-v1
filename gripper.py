@@ -6,6 +6,7 @@ instead of crushing it. Needs 12V on the board's barrel jack; on USB
 power alone the servo answers but can't move.
 """
 import termios
+import time
 
 import serial
 from serial.tools import list_ports
@@ -28,7 +29,15 @@ MAX_LEAD_TICKS = 200
 OPEN_TICKS = 4095
 CLOSED_TICKS = 0
 
+# Wheel mode: no position limits at all. Hold to spin, release to stop.
+# For bench work while the gripper hardware is still changing (2026-11-27);
+# turn off once real OPEN/CLOSED limits exist.
+WHEEL_MODE = True
+WHEEL_SPEED = 1500       # ticks/s, ~130 deg/s, same as hold-to-move
+WHEEL_TIMEOUT = 0.1      # s without a step() before it stops on its own
+
 PING, READ, WRITE = 0x01, 0x02, 0x03
+REG_MODE = 33           # 0 position, 1 wheel
 REG_TORQUE_ENABLE = 40
 REG_ACCELERATION = 41
 REG_GOAL_POSITION = 42
@@ -64,12 +73,19 @@ class Gripper:
         """Cap, speed, and hold at pos. These are RAM registers: a servo reset
         brings torque back up from EEPROM (1000), so redo this after any dropout."""
         self._position = pos
+        self.goal = pos
+        self._speed = 0
+        self._last_step = 0.0
+        self._write(REG_TORQUE_ENABLE, 0, 1)  # mode only changes with torque off
+        self._write(REG_MODE, 1 if WHEEL_MODE else 0, 1)
         self._write(REG_TORQUE_LIMIT, TORQUE_LIMIT, 2)
         self._write(REG_ACCELERATION, ACCELERATION, 1)
-        self._write(REG_GOAL_SPEED, GOAL_SPEED, 2)
-        # Hold where it is, so a restart doesn't drop or squeeze what it's holding
-        self.goal = pos
-        self._write(REG_GOAL_POSITION, pos, 2)
+        if WHEEL_MODE:
+            self._write(REG_GOAL_SPEED, 0, 2)
+        else:
+            self._write(REG_GOAL_SPEED, GOAL_SPEED, 2)
+            # Hold where it is, so a restart doesn't drop or squeeze what it's holding
+            self._write(REG_GOAL_POSITION, pos, 2)
         self._write(REG_TORQUE_ENABLE, 1, 1)
 
     @classmethod
@@ -94,6 +110,9 @@ class Gripper:
 
     def step(self, direction):
         """Move the goal one step toward closed (+1) or open (-1); 0 holds."""
+        if WHEEL_MODE:
+            self._spin(direction)
+            return
         if direction == 0 or self._lost:
             return
         lo, hi = sorted((OPEN_TICKS, CLOSED_TICKS))
@@ -111,8 +130,23 @@ class Gripper:
             self.goal = goal
             self._write(REG_GOAL_POSITION, goal, 2)
 
+    def _spin(self, direction):
+        """Wheel mode: spin toward closed (+1) or open (-1) while held; 0 stops."""
+        if direction:
+            self._last_step = time.monotonic()
+        toward = 1 if CLOSED_TICKS >= OPEN_TICKS else -1
+        sign = toward * direction
+        speed = 0 if sign == 0 else WHEEL_SPEED | (0x8000 if sign < 0 else 0)
+        if speed != self._speed and not self._lost:
+            self._speed = speed
+            self._write(REG_GOAL_SPEED, speed, 2)
+
     def position(self):
         """Present position in ticks; the last good reading if the servo doesn't answer."""
+        # main.py stops calling step() when every input is idle, so a held spin
+        # has to time out here or it would never stop.
+        if WHEEL_MODE and self._speed and time.monotonic() - self._last_step > WHEEL_TIMEOUT:
+            self._spin(0)
         was_lost = self._lost
         pos = self._read_position()
         if pos is None:

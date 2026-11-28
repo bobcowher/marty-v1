@@ -12,6 +12,8 @@ def fixed_tuning(monkeypatch):
     monkeypatch.setattr(gripper, 'CLOSED_TICKS', 4095)
     monkeypatch.setattr(gripper, 'TICKS_PER_STEP', 10)
     monkeypatch.setattr(gripper, 'MAX_LEAD_TICKS', 100)
+    monkeypatch.setattr(gripper, 'WHEEL_MODE', False)
+    monkeypatch.setattr(gripper, 'WHEEL_SPEED', 1500)
 
 
 def _reply(params=b''):
@@ -184,3 +186,64 @@ def test_step_never_moves_the_goal_against_the_button():
     g.step(-1)  # open: the goal may hold or open further, never close
     assert all(v <= 250 for addr, v in fake.writes if addr == 42)
     assert g.goal <= 250
+
+
+def test_position_mode_setup_selects_position_mode_with_torque_off():
+    fake = FakeServo(position=250)
+    gripper.Gripper(fake)
+    assert fake.writes.index((40, 0)) < fake.writes.index((33, 0)) < fake.writes.index((40, 1))
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def wheel_gripper(monkeypatch):
+    monkeypatch.setattr(gripper, 'WHEEL_MODE', True)
+    clock = Clock()
+    monkeypatch.setattr(gripper.time, 'monotonic', clock)
+    fake = FakeServo(position=250)
+    g = gripper.Gripper(fake)
+    return fake, g, clock
+
+
+def test_wheel_mode_setup_selects_wheel_mode_and_stays_still(monkeypatch):
+    fake, g, clock = wheel_gripper(monkeypatch)
+    assert (33, 1) in fake.writes
+    assert (46, 0) in fake.writes
+    assert all(addr != 42 for addr, v in fake.writes)  # no position goal in wheel mode
+    assert fake.writes[-1] == (40, 1)
+
+
+def test_wheel_mode_spins_toward_closed_and_open_without_limits(monkeypatch):
+    fake, g, clock = wheel_gripper(monkeypatch)
+    fake.writes.clear()
+    g.step(1)
+    g.step(1)  # same speed again: no rewrite
+    g.step(-1)
+    assert fake.writes == [(46, 1500), (46, 1500 | 0x8000)]
+
+
+def test_wheel_mode_stops_on_release(monkeypatch):
+    fake, g, clock = wheel_gripper(monkeypatch)
+    g.step(1)
+    fake.writes.clear()
+    g.step(0)
+    assert fake.writes == [(46, 0)]
+
+
+def test_wheel_mode_stops_when_commands_stop_arriving(monkeypatch):
+    # main.py stops calling step() once every input is idle; it keeps calling position()
+    fake, g, clock = wheel_gripper(monkeypatch)
+    g.step(1)
+    fake.writes.clear()
+    clock.now += 0.05
+    g.position()
+    assert fake.writes == []  # still within the window: keep spinning
+    clock.now += 0.1
+    g.position()
+    assert fake.writes == [(46, 0)]

@@ -160,6 +160,8 @@ class Arm():
     def stop(self):
         """Stop all motors."""
         self.server.write(b"STOP 0 0 0 0 0 0\n")
+        if self.gripper:
+            self.gripper.step(0)  # in wheel mode it would otherwise keep spinning
         return self.position
 
     def get_position(self):

@@ -51,3 +51,10 @@ def test_step_without_gripper_still_moves_the_arm():
 def test_get_position_reports_gripper():
     arm = arm_with(gripper=FakeGripper(position=500))
     assert arm.get_position()[5] == 500
+
+
+def test_stop_stops_the_gripper():
+    # In wheel mode a spinning gripper keeps spinning after the process exits
+    arm = arm_with(gripper=FakeGripper(position=500))
+    arm.stop()
+    assert arm.gripper.steps == [0]
