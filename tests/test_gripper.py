@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -5,15 +6,20 @@ import pytest
 import gripper
 
 
+def write_limits(path, open_ticks, closed_ticks):
+    with open(path, 'w') as f:
+        json.dump({'open': open_ticks, 'closed': closed_ticks}, f)
+
+
 @pytest.fixture(autouse=True)
-def fixed_tuning(monkeypatch):
+def fixed_tuning(monkeypatch, tmp_path):
     """Pin the tunables, so tests check the logic, not today's numbers."""
-    monkeypatch.setattr(gripper, 'OPEN_TICKS', 0)
-    monkeypatch.setattr(gripper, 'CLOSED_TICKS', 4095)
+    monkeypatch.setattr(gripper, 'CLOSE_SIGN', 1)
+    path = str(tmp_path / 'gripper.json')
+    write_limits(path, 0, 4095)
+    monkeypatch.setattr(gripper, 'LIMITS_FILE', path)
     monkeypatch.setattr(gripper, 'TICKS_PER_STEP', 10)
     monkeypatch.setattr(gripper, 'MAX_LEAD_TICKS', 100)
-    monkeypatch.setattr(gripper, 'WHEEL_MODE', False)
-    monkeypatch.setattr(gripper, 'WHEEL_SPEED', 1500)
 
 
 def _reply(params=b''):
@@ -84,8 +90,8 @@ def test_step_zero_writes_nothing():
     assert fake.writes == []
 
 
-def test_step_clamps_and_stops_writing_at_limit(monkeypatch):
-    monkeypatch.setattr(gripper, 'CLOSED_TICKS', 255)
+def test_step_clamps_and_stops_writing_at_limit():
+    write_limits(gripper.LIMITS_FILE, 0, 255)
     fake = FakeServo(position=250)
     g = gripper.Gripper(fake)
     fake.writes.clear()
@@ -93,15 +99,6 @@ def test_step_clamps_and_stops_writing_at_limit(monkeypatch):
     g.step(1)
     assert fake.writes == [(42, 255)]
 
-
-def test_limits_in_either_order(monkeypatch):
-    monkeypatch.setattr(gripper, 'OPEN_TICKS', 1000)
-    monkeypatch.setattr(gripper, 'CLOSED_TICKS', 200)
-    fake = FakeServo(position=500)
-    g = gripper.Gripper(fake)
-    fake.writes.clear()
-    g.step(1)
-    assert fake.writes == [(42, 490)]
 
 
 def test_silent_servo_keeps_last_position_and_does_not_raise():
@@ -194,56 +191,26 @@ def test_position_mode_setup_selects_position_mode_with_torque_off():
     assert fake.writes.index((40, 0)) < fake.writes.index((33, 0)) < fake.writes.index((40, 1))
 
 
-class Clock:
-    def __init__(self):
-        self.now = 100.0
-
-    def __call__(self):
-        return self.now
-
-
-def wheel_gripper(monkeypatch):
-    monkeypatch.setattr(gripper, 'WHEEL_MODE', True)
-    clock = Clock()
-    monkeypatch.setattr(gripper.time, 'monotonic', clock)
+def test_without_limits_the_gripper_is_locked(tmp_path):
     fake = FakeServo(position=250)
-    g = gripper.Gripper(fake)
-    return fake, g, clock
-
-
-def test_wheel_mode_setup_selects_wheel_mode_and_stays_still(monkeypatch):
-    fake, g, clock = wheel_gripper(monkeypatch)
-    assert (33, 1) in fake.writes
-    assert (46, 0) in fake.writes
-    assert all(addr != 42 for addr, v in fake.writes)  # no position goal in wheel mode
-    assert fake.writes[-1] == (40, 1)
-
-
-def test_wheel_mode_spins_toward_closed_and_open_without_limits(monkeypatch):
-    fake, g, clock = wheel_gripper(monkeypatch)
+    g = gripper.Gripper(fake, limits_file=str(tmp_path / 'none.json'))
+    assert g.limits is None
     fake.writes.clear()
     g.step(1)
-    g.step(1)  # same speed again: no rewrite
     g.step(-1)
-    assert fake.writes == [(46, 1500), (46, 1500 | 0x8000)]
+    assert fake.writes == []
 
 
-def test_wheel_mode_stops_on_release(monkeypatch):
-    fake, g, clock = wheel_gripper(monkeypatch)
-    g.step(1)
-    fake.writes.clear()
-    g.step(0)
-    assert fake.writes == [(46, 0)]
+def test_limits_round_trip(tmp_path):
+    p = str(tmp_path / 'g.json')
+    gripper.save_limits(p, 3750, 1050)
+    assert gripper.load_limits(p) == (3750, 1050)
+    gripper.clear_limits(p)
+    gripper.clear_limits(p)
+    assert gripper.load_limits(p) is None
 
 
-def test_wheel_mode_stops_when_commands_stop_arriving(monkeypatch):
-    # main.py stops calling step() once every input is idle; it keeps calling position()
-    fake, g, clock = wheel_gripper(monkeypatch)
-    g.step(1)
-    fake.writes.clear()
-    clock.now += 0.05
-    g.position()
-    assert fake.writes == []  # still within the window: keep spinning
-    clock.now += 0.1
-    g.position()
-    assert fake.writes == [(46, 0)]
+def test_unreadable_limits_file_locks(tmp_path):
+    p = tmp_path / 'g.json'
+    p.write_text('not json')
+    assert gripper.load_limits(str(p)) is None

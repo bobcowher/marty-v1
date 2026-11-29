@@ -1,10 +1,13 @@
 """XR3230 gripper: a Feetech STS bus servo on a CH340 USB debug board.
 
-Hold-to-move: each step nudges the goal position toward open or closed.
+Hold-to-move: each step nudges the goal position toward open or closed,
+inside limits found by homing (Start). No homed limits, no movement.
 The torque cap stays on, so closing on something stalls at that force
 instead of crushing it. Needs 12V on the board's barrel jack; on USB
 power alone the servo answers but can't move.
 """
+import json
+import os
 import termios
 import time
 
@@ -20,21 +23,15 @@ GOAL_SPEED = 3000     # ticks/s, faster than the 1500 ticks/s stepping rate
 ACCELERATION = 150    # x100 ticks/s^2; reaches full speed in ~0.1s
 # How far the goal may run ahead of where the servo actually is. Closed on
 # something, the servo stops; without this the goal keeps walking toward
-# CLOSED_TICKS, the servo stalls hard, and opening has to unwind it first.
+# the closed limit, the servo stalls hard, and opening has to unwind it first.
 MAX_LEAD_TICKS = 200
 
-# Gripper not built yet: wide open range. Set real values once it exists.
-# Either may be the larger; step(+1) always moves toward CLOSED_TICKS.
-# Closing turns the horn toward lower ticks (flipped on the bench, 2026-11-26).
-OPEN_TICKS = 4095
-CLOSED_TICKS = 0
+# Closing turns the horn toward lower ticks (flipped on the bench, 2026-11-26)
+CLOSE_SIGN = -1
 
-# Wheel mode: no position limits at all. Hold to spin, release to stop.
-# For bench work while the gripper hardware is still changing (2026-11-27);
-# turn off once real OPEN/CLOSED limits exist.
-WHEEL_MODE = True
-WHEEL_SPEED = 1500       # ticks/s, ~130 deg/s, same as hold-to-move
-WHEEL_TIMEOUT = 0.1      # s without a step() before it stops on its own
+# Homed limits, {"open": ticks, "closed": ticks}. Missing = locked.
+LIMITS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gripper.json')
+LOCKED = "Gripper locked: no homed limits - press Start to home it"
 
 PING, READ, WRITE = 0x01, 0x02, 0x03
 REG_MODE = 33           # 0 position, 1 wheel
@@ -51,6 +48,28 @@ def packet(servo_id, instr, params=b''):
     return b'\xff\xff' + body + bytes([~sum(body) & 0xFF])
 
 
+def load_limits(path):
+    """(open_ticks, closed_ticks), or None if there are no usable homed limits."""
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return int(d['open']), int(d['closed'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def save_limits(path, open_ticks, closed_ticks):
+    with open(path, 'w') as f:
+        json.dump({'open': open_ticks, 'closed': closed_ticks}, f)
+
+
+def clear_limits(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
 def find_gripper_port(exclude):
     """First CH340 that isn't the Mega's port."""
     for p in list_ports.comports():
@@ -61,9 +80,14 @@ def find_gripper_port(exclude):
 
 class Gripper:
 
-    def __init__(self, ser):
+    def __init__(self, ser, limits_file=None):
         self.ser = ser
         self._lost = False
+        self.limits_file = limits_file or LIMITS_FILE
+        self.limits = load_limits(self.limits_file)
+        self._said_locked = False
+        if self.limits is None:
+            self._locked_notice()
         pos = self._read_position()
         if pos is None:
             raise RuntimeError("gripper servo didn't report its position")
@@ -74,18 +98,13 @@ class Gripper:
         brings torque back up from EEPROM (1000), so redo this after any dropout."""
         self._position = pos
         self.goal = pos
-        self._speed = 0
-        self._last_step = 0.0
         self._write(REG_TORQUE_ENABLE, 0, 1)  # mode only changes with torque off
-        self._write(REG_MODE, 1 if WHEEL_MODE else 0, 1)
+        self._write(REG_MODE, 0, 1)           # position mode
         self._write(REG_TORQUE_LIMIT, TORQUE_LIMIT, 2)
         self._write(REG_ACCELERATION, ACCELERATION, 1)
-        if WHEEL_MODE:
-            self._write(REG_GOAL_SPEED, 0, 2)
-        else:
-            self._write(REG_GOAL_SPEED, GOAL_SPEED, 2)
-            # Hold where it is, so a restart doesn't drop or squeeze what it's holding
-            self._write(REG_GOAL_POSITION, pos, 2)
+        self._write(REG_GOAL_SPEED, GOAL_SPEED, 2)
+        # Hold where it is, so a restart doesn't drop or squeeze what it's holding
+        self._write(REG_GOAL_POSITION, pos, 2)
         self._write(REG_TORQUE_ENABLE, 1, 1)
 
     @classmethod
@@ -110,14 +129,13 @@ class Gripper:
 
     def step(self, direction):
         """Move the goal one step toward closed (+1) or open (-1); 0 holds."""
-        if WHEEL_MODE:
-            self._spin(direction)
-            return
         if direction == 0 or self._lost:
             return
-        lo, hi = sorted((OPEN_TICKS, CLOSED_TICKS))
-        toward = 1 if CLOSED_TICKS >= OPEN_TICKS else -1
-        sign = toward * direction
+        if self.limits is None:
+            self._locked_notice()
+            return
+        lo, hi = sorted(self.limits)
+        sign = CLOSE_SIGN * direction
         goal = self.goal + sign * TICKS_PER_STEP
         # Don't run more than MAX_LEAD_TICKS ahead of the servo in the direction
         # we're moving, but never pull the goal back against the button either.
@@ -130,23 +148,8 @@ class Gripper:
             self.goal = goal
             self._write(REG_GOAL_POSITION, goal, 2)
 
-    def _spin(self, direction):
-        """Wheel mode: spin toward closed (+1) or open (-1) while held; 0 stops."""
-        if direction:
-            self._last_step = time.monotonic()
-        toward = 1 if CLOSED_TICKS >= OPEN_TICKS else -1
-        sign = toward * direction
-        speed = 0 if sign == 0 else WHEEL_SPEED | (0x8000 if sign < 0 else 0)
-        if speed != self._speed and not self._lost:
-            self._speed = speed
-            self._write(REG_GOAL_SPEED, speed, 2)
-
     def position(self):
         """Present position in ticks; the last good reading if the servo doesn't answer."""
-        # main.py stops calling step() when every input is idle, so a held spin
-        # has to time out here or it would never stop.
-        if WHEEL_MODE and self._speed and time.monotonic() - self._last_step > WHEEL_TIMEOUT:
-            self._spin(0)
         was_lost = self._lost
         pos = self._read_position()
         if pos is None:
@@ -182,6 +185,11 @@ class Gripper:
         data = bytes([value & 0xFF, value >> 8 & 0xFF][:size])
         if self._xfer(self.ser, WRITE, bytes([addr]) + data) is None:
             self._mark_lost()
+
+    def _locked_notice(self):
+        if not self._said_locked:
+            print(LOCKED)
+            self._said_locked = True
 
     def _mark_lost(self):
         if not self._lost:
