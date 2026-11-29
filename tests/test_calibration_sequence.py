@@ -112,3 +112,16 @@ def test_without_a_gripper_calibration_says_nothing_new(arm):
 
 def test_phrases_include_gripper_lines():
     assert {GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED} <= set(PHRASES)
+
+
+def test_press_reports_when_gripper_homing_blocked(arm):
+    # main.py flushes button presses queued during the multi-second homing
+    arm.gripper = object()
+    arm.home_gripper = lambda: True
+    cal = Calibration(arm, say=lambda s: None)
+    assert cal.press() is True   # started: homing ran
+    assert not cal.press()       # capture step: no homing
+
+
+def test_press_without_a_gripper_reports_no_blocking(arm):
+    assert not Calibration(arm, say=lambda s: None).press()

@@ -32,6 +32,8 @@ class SimServo:
         self.goal = None
         self.regs = {9: 0, 11: 4095, 55: 1}
         self.writes = []
+        self.drop = {}  # (addr, value) -> occurrence numbers (0-based) to lose, or 'all'
+        self._seen = {}
         self._reply = b''
 
     def clock(self):
@@ -68,6 +70,11 @@ class SimServo:
         if instr == 0x03:
             addr, data = params[0], params[1:]
             value = data[0] if len(data) == 1 else data[0] | data[1] << 8
+            n = self._seen[(addr, value)] = self._seen.get((addr, value), -1) + 1
+            lost = self.drop.get((addr, value), ())
+            if lost == 'all' or n in lost:
+                self._reply = b''  # servo busy storing: write lost, no reply
+                return
             self.writes.append((addr, value))
             if addr == 33:
                 self.mode = value
@@ -168,3 +175,17 @@ def test_home_fails_when_the_servo_goes_silent(tmp_path):
     assert g.home(sim.clock, sim.sleep) is False
     assert g.limits is None
     assert sim.clock() < 100 + 1.0 + 2  # gave up promptly
+
+
+def test_home_retries_a_dropped_eeprom_relock(tmp_path):
+    g, sim, path = homed(tmp_path, start=3700, stops=(1000, 3800))
+    sim.drop[(55, 1)] = {1}  # 0 = re-lock after widening; 1 = after the final limits
+    assert g.home(sim.clock, sim.sleep) is True
+    assert sim.regs[55] == 1
+
+
+def test_home_fails_if_eeprom_will_not_relock(tmp_path):
+    g, sim, path = homed(tmp_path, start=3700, stops=(1000, 3800))
+    sim.drop[(55, 1)] = 'all'
+    assert g.home(sim.clock, sim.sleep) is False
+    assert g.limits is None

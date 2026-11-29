@@ -270,7 +270,17 @@ class Gripper:
             self._xfer(self.ser, WRITE, bytes([addr, *data]))
             sleep(0.02)
         got = [self._xfer(self.ser, READ, bytes([a, 2]), 2) for a in (REG_MIN_ANGLE, REG_MAX_ANGLE)]
-        return got == [bytes([lo & 0xFF, lo >> 8]), bytes([hi & 0xFF, hi >> 8])]
+        if got != [bytes([lo & 0xFF, lo >> 8]), bytes([hi & 0xFF, hi >> 8])]:
+            return False
+        # Left unlocked, every later mode write would go to flash. The re-lock is
+        # the write most likely to be lost (it lands while reg 11 is storing).
+        for _ in range(2):
+            if self._xfer(self.ser, READ, bytes([REG_LOCK, 1]), 1) == b'\x01':
+                return True
+            sleep(0.05)
+            self._xfer(self.ser, WRITE, bytes([REG_LOCK, 1]))
+            sleep(0.02)
+        return self._xfer(self.ser, READ, bytes([REG_LOCK, 1]), 1) == b'\x01'
 
     def position(self):
         """Present position in ticks; the last good reading if the servo doesn't answer."""
