@@ -164,6 +164,13 @@ class Arm():
             self.gripper.step(0)  # in wheel mode it would otherwise keep spinning
         return self.position
 
+    def home_gripper(self):
+        """Stop the joints, then home the gripper. True/False, or None with no gripper."""
+        self.stop()
+        if not self.gripper:
+            return None
+        return self.gripper.home()
+
     def get_position(self):
         """Get latest position without sending a command."""
         self._read_state()

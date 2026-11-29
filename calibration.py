@@ -3,6 +3,7 @@
 Start begins and then captures each step; Back cancels. Every prompt goes through
 `say`, so it can be printed, sent to the voice client, or spoken on the robot.
 Only joints with an encoder reading when calibration starts are walked through.
+The gripper, if present, homes itself first (stalls into each hard stop).
 """
 
 JOINT_NAMES = ['Base', 'Shoulder', 'Elbow', 'Wrist tilt', 'Wrist rotate']
@@ -23,6 +24,9 @@ STEPS = [
 STARTED = "Calibration started"
 SAVED = "Calibration saved"
 CANCELLED = "Calibration cancelled"
+GRIPPER_HOMING = "Homing gripper"
+GRIPPER_HOMED = "Gripper homed"
+GRIPPER_FAILED = "Gripper homing failed. Gripper locked"
 
 
 def prompt(joint, step):
@@ -30,7 +34,7 @@ def prompt(joint, step):
 
 
 # Everything calibration can say, so the voice can render it ahead of time
-PHRASES = [STARTED] + [prompt(j, s) for j in range(len(JOINT_NAMES)) for s in range(len(STEPS))] + [SAVED, CANCELLED]
+PHRASES = [STARTED] + [prompt(j, s) for j in range(len(JOINT_NAMES)) for s in range(len(STEPS))] + [SAVED, CANCELLED, GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED]
 
 
 class Calibration:
@@ -83,6 +87,10 @@ class Calibration:
         self.say(CANCELLED)
 
     def _start(self):
+        # The gripper finds its own limits; it goes first, before the joint prompts
+        if self.arm.gripper is not None:
+            self.say(GRIPPER_HOMING)
+            self.say(GRIPPER_HOMED if self.arm.home_gripper() else GRIPPER_FAILED)
         joints = [j for j, raw in enumerate(self.arm.encoders) if raw >= 0 and j not in SKIP_JOINTS]
         if not joints:
             print("CALIBRATE: no encoder readings, nothing to calibrate")

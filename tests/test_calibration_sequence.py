@@ -1,7 +1,8 @@
 import pytest
 
 import robot
-from calibration import Calibration, CANCELLED, SAVED, STARTED
+from calibration import (Calibration, CANCELLED, SAVED, STARTED, PHRASES,
+                         GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED)
 from test_calibration import make_arm
 
 
@@ -75,3 +76,39 @@ def test_no_encoders_does_not_start(arm):
     cal = Calibration(arm, say=said.append)
     cal.press()
     assert said == [] and not cal.active
+
+
+def test_start_homes_the_gripper_before_the_joints(arm):
+    arm.gripper = object()
+    arm.home_gripper = lambda: True
+    said = []
+    Calibration(arm, say=said.append).press()
+    assert said[:4] == [GRIPPER_HOMING, GRIPPER_HOMED, STARTED, "Shoulder joint, vertical"]
+
+
+def test_failed_gripper_homing_is_said_and_joints_continue(arm):
+    arm.gripper = object()
+    arm.home_gripper = lambda: False
+    said = []
+    cal = Calibration(arm, say=said.append)
+    cal.press()
+    assert GRIPPER_FAILED in said and cal.active
+
+
+def test_gripper_homes_even_with_no_joint_encoders(arm):
+    arm.encoders = [-1] * 5
+    calls = []
+    arm.gripper = object()
+    arm.home_gripper = lambda: calls.append(1) or True
+    Calibration(arm, say=lambda s: None).press()
+    assert calls == [1]
+
+
+def test_without_a_gripper_calibration_says_nothing_new(arm):
+    said = []
+    Calibration(arm, say=said.append).press()
+    assert said == [STARTED, "Shoulder joint, vertical"]
+
+
+def test_phrases_include_gripper_lines():
+    assert {GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED} <= set(PHRASES)
