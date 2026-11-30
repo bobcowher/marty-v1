@@ -74,7 +74,7 @@ unsigned long last_encoder_time = 0;
 
 bool selectMuxChannel(uint8_t ch) {
   Wire.beginTransmission(MUX_ADDR);
-  Wire.write(ch < 8 ? (1 << ch) : 0);
+  Wire.write(1 << ch);
   return Wire.endTransmission() == 0;
 }
 
