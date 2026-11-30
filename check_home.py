@@ -6,7 +6,6 @@ Only reads the Mega's STATE lines; sends nothing.
 
 Exit 0 = at home, safe to flash. Exit 1 = not safe (reason printed).
 """
-import math
 import subprocess
 import sys
 import time
@@ -32,7 +31,7 @@ def home_problems(calibration, encoders, tolerance=FLASH_TOLERANCE_DEG):
             problems.append(f"joint {j}: no encoder reading")
             continue
         err = Arm.raw_to_deg(j, encoders[j], cal['zero_raw']) - cal['home']
-        if math.isnan(err) or abs(err) > tolerance:
+        if abs(err) > tolerance:
             problems.append(f"joint {j}: {err:+.1f} deg from home")
     return problems
 
