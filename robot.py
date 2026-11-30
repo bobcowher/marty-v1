@@ -102,7 +102,7 @@ class Arm():
             action = self._apply_limits(action)
 
         motor_action = action[:5]
-        servo_step = int(action[5])
+        servo_step = int(np.sign(action[5]))  # -1, 0 or +1 whatever the magnitude
 
         signs = np.sign(motor_action)
         magnitudes = np.abs(motor_action)
