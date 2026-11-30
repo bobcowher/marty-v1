@@ -222,11 +222,7 @@ class Arm():
             return {}
         with open(CALIBRATION_FILE) as f:
             calibration = {int(j): cal for j, cal in json.load(f).items()}
-        # Files from before 2026-10-27 named the limits by direction; forward was the positive end
         for cal in calibration.values():
-            for old, new in (('forward_limit', 'max_limit'), ('back_limit', 'min_limit')):
-                if old in cal:
-                    cal[new] = cal.pop(old)
             _order_limits(cal)
         return calibration
 

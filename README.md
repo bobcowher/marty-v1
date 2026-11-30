@@ -184,7 +184,7 @@ Calibration is saved to `calibration.json` on the robot (not in git). Press Star
 
 Prompts are printed to the journal (`journalctl --user-unit marty -f`) and spoken through the voice client (below). The sequence lives in `calibration.py`.
 
-As of 2026-10-27: shoulder home −21.4°, limits −52.5° / +96.8°; elbow home +149.8°, limits −62.9° / +149.8° (home on the limit, see step 4 above). Files that still use the old `forward_limit`/`back_limit` keys are renamed on load.
+As of 2026-10-27: shoulder home −21.4°, limits −52.5° / +96.8°; elbow home +149.8°, limits −62.9° / +149.8° (home on the limit, see step 4 above).
 
 ### Voice
 
@@ -196,7 +196,6 @@ Until then, `main.py` publishes each prompt over ZMQ (PUB, port 5556) and a clie
 pip install piper-tts pyzmq
 python -m piper.download_voices en_US-lessac-medium --data-dir ~/.local/share/piper-voices
 python voice_link.py              # connects to marty.local:5556
-python voice_samples.py           # render every prompt to voice_samples/ to judge the voice
 ```
 
 Publishing never blocks; prompts are dropped if no client is listening. `voice_link.py` goes away once the robot has its own speaker.
