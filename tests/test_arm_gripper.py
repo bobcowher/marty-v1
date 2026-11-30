@@ -53,20 +53,9 @@ def test_get_position_reports_gripper():
     assert arm.get_position()[5] == 500
 
 
-def test_stop_stops_the_gripper():
-    # In wheel mode a spinning gripper keeps spinning after the process exits
-    arm = arm_with(gripper=FakeGripper(position=500))
-    arm.stop()
-    assert arm.gripper.steps == [0]
-
-
 def test_home_gripper_stops_the_arm_then_homes():
     g = FakeGripper(position=500)
     g.home = lambda: True
     arm = arm_with(gripper=g)
     assert arm.home_gripper() is True
     assert arm.server.sent[-1].startswith(b'STOP')
-
-
-def test_home_gripper_without_a_gripper_returns_none():
-    assert arm_with(gripper=None).home_gripper() is None

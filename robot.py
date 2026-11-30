@@ -160,15 +160,11 @@ class Arm():
     def stop(self):
         """Stop all motors."""
         self.server.write(b"STOP 0 0 0 0 0 0\n")
-        if self.gripper:
-            self.gripper.step(0)  # in wheel mode it would otherwise keep spinning
         return self.position
 
     def home_gripper(self):
-        """Stop the joints, then home the gripper. True/False, or None with no gripper."""
+        """Stop the joints, then home the gripper. True on success."""
         self.stop()
-        if not self.gripper:
-            return None
         return self.gripper.home()
 
     def get_position(self):

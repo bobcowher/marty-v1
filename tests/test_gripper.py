@@ -1,4 +1,3 @@
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -6,17 +5,12 @@ import pytest
 import gripper
 
 
-def write_limits(path, open_ticks, closed_ticks):
-    with open(path, 'w') as f:
-        json.dump({'open': open_ticks, 'closed': closed_ticks}, f)
-
-
 @pytest.fixture(autouse=True)
 def fixed_tuning(monkeypatch, tmp_path):
     """Pin the tunables, so tests check the logic, not today's numbers."""
     monkeypatch.setattr(gripper, 'CLOSE_SIGN', 1)
     path = str(tmp_path / 'gripper.json')
-    write_limits(path, 0, 4095)
+    gripper.save_limits(path, 0, 4095)
     monkeypatch.setattr(gripper, 'LIMITS_FILE', path)
     monkeypatch.setattr(gripper, 'TICKS_PER_STEP', 10)
     monkeypatch.setattr(gripper, 'MAX_LEAD_TICKS', 100)
@@ -91,7 +85,7 @@ def test_step_zero_writes_nothing():
 
 
 def test_step_clamps_and_stops_writing_at_limit():
-    write_limits(gripper.LIMITS_FILE, 0, 255)
+    gripper.save_limits(gripper.LIMITS_FILE, 0, 255)
     fake = FakeServo(position=250)
     g = gripper.Gripper(fake)
     fake.writes.clear()

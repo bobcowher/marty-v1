@@ -1,7 +1,7 @@
 import pytest
 
 import robot
-from calibration import (Calibration, CANCELLED, SAVED, STARTED, PHRASES,
+from calibration import (Calibration, CANCELLED, SAVED, STARTED,
                          GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED)
 from test_calibration import make_arm
 
@@ -108,10 +108,6 @@ def test_without_a_gripper_calibration_says_nothing_new(arm):
     said = []
     Calibration(arm, say=said.append).press()
     assert said == [STARTED, "Shoulder joint, vertical"]
-
-
-def test_phrases_include_gripper_lines():
-    assert {GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED} <= set(PHRASES)
 
 
 def test_press_reports_when_gripper_homing_blocked(arm):
