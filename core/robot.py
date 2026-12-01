@@ -102,8 +102,8 @@ class Arm():
         # only zero_raw is saved, the rest comes from JOINT_RANGES
         self.calibration = self.load_calibration()
 
-        # Only calibration turns this off, so it can jog past the old limits
-        self.enforce_limits = True
+        # The joint being calibrated jogs without soft limits; the rest stay limited
+        self.unlimited_joint = None
         self._limited = set()  # joints currently held by a limit, for logging changes
 
     def step(self, action):
@@ -120,8 +120,7 @@ class Arm():
         """
 
         action = np.array(action, dtype=float)
-        if self.enforce_limits:
-            action = self._apply_limits(action)
+        action = self._apply_limits(action)
 
         motor_action = action[:5]
         servo_step = int(np.sign(action[5]))  # -1, 0 or +1 whatever the magnitude
@@ -251,7 +250,7 @@ class Arm():
         pos = self.joint_pos()
         limited = set()
         for j, cal in self.calibration.items():
-            if 'max_limit' not in cal or action[j] == 0:
+            if 'max_limit' not in cal or action[j] == 0 or j == self.unlimited_joint:
                 continue
             if math.isnan(pos[j]):
                 action[j] = 0  # no reading: don't move a joint we can't see

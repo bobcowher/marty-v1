@@ -17,7 +17,7 @@ def make_stepping_arm():
     arm.gripper = None
     arm.position = [0] * 6
     arm._limited = set()
-    arm.enforce_limits = True
+    arm.unlimited_joint = None
     arm._read_state = lambda: None
     arm._read_gripper = lambda: None
     return arm

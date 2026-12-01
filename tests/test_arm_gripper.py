@@ -27,7 +27,7 @@ class MockGripper:
 def arm_with(gripper):
     arm = make_arm([-1] * 5, {})
     arm.server = MockMega()
-    arm.enforce_limits = False
+    arm._limited = set()
     arm.position = [0] * 5 + [90]
     arm.gripper = gripper
     return arm

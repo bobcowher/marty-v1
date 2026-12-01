@@ -14,6 +14,7 @@ def make_arm(encoders, calibration):
     arm.calibration = calibration
     arm._read_state = lambda: None
     arm.gripper = None
+    arm.unlimited_joint = None
     return arm
 
 
@@ -142,3 +143,16 @@ def test_home_action_skips_joints_without_a_home():
     cal = {1: {'zero_raw': 919, 'home': -25.1}}   # base and spinner uncalibrated
     arm = make_arm([-1, 919 + 500, -1, -1, -1], cal)
     assert arm.home_action()[1] != 0
+
+
+def test_unlimited_joint_lifts_limits_for_that_joint_only():
+    cal = {1: robot._derive(1, 919), 2: robot._derive(2, 0)}
+    shoulder_past_max = round(919 - 110 * 4096 / 360)
+    elbow_past_max = round(140 * 4096 / 360)
+    arm = make_arm([-1, shoulder_past_max, elbow_past_max, -1, -1], cal)
+    arm._limited = set()
+    arm.unlimited_joint = 1
+    # Both actions push the angle further up (shoulder ACTION_SIGN -1, elbow +1)
+    action = arm._apply_limits(np.array([0, -1.0, 1.0, 0, 0, 0]))
+    assert action[1] == -1.0
+    assert action[2] == 0
