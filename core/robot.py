@@ -46,7 +46,9 @@ HOME_MAX_SPEED = 0.5     # ~8 deg/s on the shoulder
 
 # Soft limits. The encoder reaches us up to ~200ms late, so slow down well
 # before a limit and stop a little short of it.
-LIMIT_SLOW_DEG = 10.0    # cap speed toward a limit within this distance
+LIMIT_SLOW_DEG = [10.0, 10.0, 10.0, 10.0, 45.0]  # per joint: cap speed toward a limit within this
+# The spinner runs up to ~135 deg/s (firmware cap 1200 steps/s); ~200 ms of encoder
+# latency plus its deceleration ramp is ~35 deg, so it slows much earlier.
 LIMIT_SLOW_SPEED = 0.15  # ~5 deg/s on the shoulder, ~1 deg of overshoot
 LIMIT_MARGIN_DEG = 1.0   # block motion toward a limit this far short of it
 
@@ -249,6 +251,10 @@ class Arm():
         """Slow, then block, motion toward a joint's calibrated limits; block it entirely with no reading."""
         pos = self.joint_pos()
         limited = set()
+        u = self.unlimited_joint
+        if u is not None and self.encoders[u] < 0 and action[u] != 0:
+            action[u] = 0  # calibrating, but can't see it: don't move it blind
+            limited.add(u)
         for j, cal in self.calibration.items():
             if 'max_limit' not in cal or action[j] == 0 or j == self.unlimited_joint:
                 continue
@@ -262,7 +268,7 @@ class Arm():
             if room <= LIMIT_MARGIN_DEG:
                 action[j] = 0
                 limited.add(j)
-            elif room <= LIMIT_SLOW_DEG:
+            elif room <= LIMIT_SLOW_DEG[j]:
                 action[j] = np.sign(action[j]) * min(abs(action[j]), LIMIT_SLOW_SPEED)
 
         if limited != self._limited:
@@ -276,7 +282,16 @@ class Arm():
         if not os.path.exists(CALIBRATION_FILE):
             return {}
         with open(CALIBRATION_FILE) as f:
-            return {int(j): _derive(int(j), cal['zero_raw']) for j, cal in json.load(f).items()}
+            saved = {int(j): cal for j, cal in json.load(f).items()}
+        calibration = {}
+        for j, cal in saved.items():
+            if j == 2 and 'home' in cal:
+                # Old format: the elbow's zero was vertical, under the old -1 sign.
+                # Under the new sign its limits and home would be ~60 deg off.
+                print("CALIBRATION: elbow entry is the old format - ignoring it, recalibrate the elbow")
+                continue
+            calibration[j] = _derive(j, cal['zero_raw'])
+        return calibration
 
     def save_calibration(self, captured):
         """Merge captured zeros into the calibration; the file stores zeros only."""

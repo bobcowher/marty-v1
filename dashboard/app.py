@@ -15,7 +15,8 @@ from flask import Flask, jsonify
 HOME_GRIPPER_TIMEOUT_MS = 30000  # gripper homing blocks main.py for seconds
 
 
-def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558", req_timeout_ms=1000):
+def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558", req_timeout_ms=1000,
+               home_timeout_ms=HOME_GRIPPER_TIMEOUT_MS):
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     ctx = zmq.Context.instance()
     latest = {'state': None, 'at': 0.0}
@@ -34,7 +35,11 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
     req = {'socket': None}
 
     def send(cmd, timeout_ms=req_timeout_ms):
-        with req_lock:
+        # One command at a time; a second one (e.g. calibrate during gripper
+        # homing) is refused rather than queued to run later
+        if not req_lock.acquire(blocking=False):
+            return jsonify({'ok': False, 'error': 'busy: another command is running'}), 409
+        try:
             if req['socket'] is None:
                 s = ctx.socket(zmq.REQ)
                 s.setsockopt(zmq.LINGER, 0)
@@ -49,6 +54,8 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
             s.close(0)
             req['socket'] = None
             return jsonify({'ok': False, 'error': 'main.py not responding'}), 504
+        finally:
+            req_lock.release()
 
     @app.get('/')
     def index():
@@ -66,7 +73,7 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
 
     @app.post('/api/home_gripper')
     def home_gripper():
-        return send({'cmd': 'home_gripper'}, timeout_ms=max(req_timeout_ms, HOME_GRIPPER_TIMEOUT_MS))
+        return send({'cmd': 'home_gripper'}, timeout_ms=max(req_timeout_ms, home_timeout_ms))
 
     @app.post('/api/cancel')
     def cancel():

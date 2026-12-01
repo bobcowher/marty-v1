@@ -147,7 +147,7 @@ def test_home_action_skips_joints_without_a_home():
 
 def test_unlimited_joint_lifts_limits_for_that_joint_only():
     cal = {1: robot._derive(1, 919), 2: robot._derive(2, 0)}
-    shoulder_past_max = round(919 - 110 * 4096 / 360)
+    shoulder_past_max = round(919 - 110 * 4096 / 360) % 4096
     elbow_past_max = round(140 * 4096 / 360)
     arm = make_arm([-1, shoulder_past_max, elbow_past_max, -1, -1], cal)
     arm._limited = set()
@@ -156,3 +156,33 @@ def test_unlimited_joint_lifts_limits_for_that_joint_only():
     action = arm._apply_limits(np.array([0, -1.0, 1.0, 0, 0, 0]))
     assert action[1] == -1.0
     assert action[2] == 0
+
+
+def test_old_format_elbow_entry_is_dropped(tmp_path, monkeypatch):
+    # Before the one-time conversion the elbow's zero_raw is its old vertical
+    # zero; under the new sign that reads ~-59 deg at rest and the limits are wrong
+    path = tmp_path / 'cal.json'
+    path.write_text('{"1": {"zero_raw": 943, "home": -22.9, "min_limit": -52.3, "max_limit": 102.7},'
+                    ' "2": {"zero_raw": 454, "home": 59.3, "min_limit": -78.1, "max_limit": 65.1}}')
+    monkeypatch.setattr(robot, 'CALIBRATION_FILE', str(path))
+    cal = Arm.load_calibration()
+    assert 2 not in cal
+    assert cal[1]['zero_raw'] == 943 and cal[1]['home'] == -22.9
+
+
+def test_calibrating_joint_freezes_without_reading():
+    arm = make_arm([-1, -1, -1, -1, -1], {1: robot._derive(1, 919)})
+    arm._limited = set()
+    arm.unlimited_joint = 1
+    action = arm._apply_limits(np.array([0, -1.0, 0, 0, 0, 0]))
+    assert action[1] == 0
+
+
+def test_spinner_slows_well_before_its_limit():
+    # Full stick is ~135 deg/s at the firmware cap; ~200 ms of encoder latency
+    # plus deceleration needs a wide slow zone
+    cal = {4: robot._derive(4, 0)}
+    arm = make_arm([-1, -1, -1, -1, round(60 * 3200 / 360 * 4096 / 3200)], cal)  # ~60 deg
+    arm._limited = set()
+    action = arm._apply_limits(np.array([0, 0, 0, 0, 1.0, 0]))
+    assert action[4] == robot.LIMIT_SLOW_SPEED

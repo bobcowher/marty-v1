@@ -83,3 +83,25 @@ def test_page_is_served(peer):
     _, sub_addr, req_addr, _ = peer
     r = create_app(sub_addr, req_addr).test_client().get('/')
     assert r.status_code == 200 and b'Calibrate' in r.data
+
+
+def test_command_while_another_is_in_flight_is_refused(peer):
+    pub, sub_addr, _, _ = peer
+    # A REP that never answers stands in for main.py blocked in gripper homing
+    ctx = zmq.Context.instance()
+    slow = ctx.socket(zmq.REP)
+    port = slow.bind_to_random_port('tcp://127.0.0.1')
+    app = create_app(sub_addr, f"tcp://127.0.0.1:{port}", req_timeout_ms=100, home_timeout_ms=1500)
+    results = {}
+
+    def homing():
+        results['home'] = app.test_client().post('/api/home_gripper').status_code
+
+    t = threading.Thread(target=homing, daemon=True)
+    t.start()
+    time.sleep(0.2)
+    r = app.test_client().post('/api/calibrate/1')
+    assert r.status_code == 409
+    assert r.get_json() == {'ok': False, 'error': 'busy: another command is running'}
+    t.join()
+    slow.close(0)
