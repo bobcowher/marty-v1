@@ -67,13 +67,15 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
 ## Architecture
 
 - `firmware/firmware.ino` — Arduino: non-blocking velocity control via `micros()` timing, servo via `Servo.h`
-- `main.py` — 50Hz control loop; Start/Back buttons for calibration and go-home
+- `main.py` — 50Hz control loop; Start locks a calibration zero, Back goes home; publishes state to the dashboard
 - `core/` — runs on the robot
   - `robot.py` — `Arm` class: serial interface, sends `MOVE` commands, tracks position
   - `gripper.py` — bus-servo gripper driver and homing
   - `controller.py` — 8BitDo joystick mapping with deadzone and scaling
-  - `calibration.py` — per-joint calibration sequence and its spoken prompts
+  - `calibration.py` — set one joint's zero, and its spoken prompts
+  - `dashboard_link.py` — ZMQ link to the dashboard: state out (5557), commands in (5558)
 - `voice/` — robot voice (runs on the desktop for now); `link.py` is the ZMQ bridge: `main.py` publishes prompts, `python -m voice.link` speaks them
+- `dashboard/` — Flask web page on port 8080 (`marty-dashboard.service`): pick a joint to calibrate, watch live angles
 - `server/` — `robot_server.py` / `robot_env.py`: ZMQ backend and gym env for RL
 - `tools/` — run by hand from the repo root, e.g. `python -m tools.encoder_check`
   - `check_home.py` — `deploy.sh` runs it to refuse a flash unless the arm is at home
@@ -136,29 +138,29 @@ SG90 servo is too weak for the current gripper design and the sliders stick unde
 
 ## Calibrating Marty (quick start)
 
-You'll need marty powered up with the gamepad connected, and this desktop (the one with speakers) on the same network.
+Each joint's range and home are fixed in `robot.py` (`JOINT_RANGES`). Calibrating a joint only sets where its zero is; the limits and home follow from that.
 
-1. **Check the robot is listening.** Run `ssh marty 'systemctl --user is-active marty'`. It should say `active`. If it doesn't, run `./deploy.sh`.
-2. **Start the voice on the desktop.** Run this and leave it running:
-   ```bash
-   conda activate marty-v1
-   python -m voice.link     # prints "Listening to tcp://marty.local:5556"
-   ```
-3. **Press Start.** Marty says "Calibration started", then "Shoulder joint, vertical".
-4. **For each prompt, jog the joint there with the sticks, then press Start.** Each joint gets four positions:
-   - **vertical**: straight up. Every angle is measured from here.
-   - **home**: where Back sends it. Keep it a few degrees *inside* the limits, not on one. Homing stops 1° short of a limit, so a home sitting on a limit may never be reached.
-   - **min limit**: as far back as it can safely go.
-   - **max limit**: as far forward as it can safely go.
+1. **Check the robot is up.** `ssh marty 'systemctl --user is-active marty marty-dashboard'` should say `active` twice. If not, run `./deploy.sh`.
+2. **Open the dashboard:** http://marty.local:8080. Each joint shows its live angle, saved zero, range and home.
+3. **(Optional) start the voice on the desktop** so Marty speaks the prompts: `python -m voice.link`.
+4. **Click Calibrate on a joint.** Marty says e.g. "Elbow: move to rest, then press Start". Jog the joint to its zero pose with the sticks:
 
-   Marty does the shoulder, then the elbow, then any other joint that has a working encoder.
-5. **"Calibration saved"** means you're done. Press Back to check it goes home.
+   | Joint | Zero pose |
+   |---|---|
+   | Base | arm straight |
+   | Shoulder | vertical |
+   | Elbow | at rest |
+   | Wrist tilt | straight, no tilt |
+   | Wrist rotate | straight |
+
+5. **Press Start** on the controller to lock it. "Zero saved" means done. Press Back to check it goes home.
 
 Things to know:
-- **Soft limits are off while calibrating.** That's so you can reach the old limits and beyond. Watch the arm.
-- **Back cancels**, and nothing is saved. Every joint with an encoder gets redone each time; there's no way to do just one yet.
-- **Silence?** Check that `voice/link.py` is still running. Then watch `ssh marty 'journalctl --user-unit marty -f'`. Every prompt is logged there as `SAY: …`, so you can follow along by reading even without the voice. If nothing at all happens on Start, the journal will say there are no encoder readings.
-- **Checking the result:** `ssh marty cat marty-v1/calibration.json`. If something is slightly off, you can edit that file directly; angles are in degrees.
+- **Soft limits are off for the joint you're calibrating** (the others stay on). Watch the arm.
+- **A zero more than 10° from the saved one** needs a second Start press. The page says "Press Start again to confirm"; Cancel or Back abandons it.
+- **Back or Cancel** abandons a calibration; nothing is saved. Other joints are never touched.
+- **Gripper:** its Home button runs the gripper's homing (it stalls into each hard stop). It no longer runs as part of calibration.
+- **Checking the result:** `ssh marty cat marty-v1/calibration.json` holds only `zero_raw` per joint.
 
 ## Encoders
 
@@ -174,22 +176,25 @@ The firmware reads one encoder every 20ms in rotation at 400kHz, so a read never
 
 `Arm.joint_pos()` returns degrees from vertical per joint, forward positive, `NaN` for joints without a calibrated encoder. The env exposes it as `info['joint_pos']` from `reset()` and `step()`; the shoulder is index 1.
 
-Two per-joint signs in `robot.py` connect the pieces. `ANGLE_SIGN` makes forward positive and `ACTION_SIGN` says which way a positive action turns the angle. Both are −1 for the shoulder and the elbow; set them for each new joint before calibrating it.
+Two per-joint signs in `robot.py` connect the pieces. `ANGLE_SIGN` sets which way is positive and `ACTION_SIGN` says which way a positive action turns the angle. Both are −1 for the shoulder (forward positive) and +1 for the elbow (positive from rest toward the far end); set them for each new joint before calibrating it.
 
-### Calibration (Start button)
+### Calibration (dashboard + Start button)
 
-Calibration is saved to `calibration.json` on the robot (not in git). Press Start ("Calibration started"), then each joint that has an encoder reading is walked through in turn. For each prompt, jog with the sticks and press Start again:
+`calibration.json` on the robot (not in git) stores only each joint's `zero_raw`, the raw encoder count at its zero pose. On load, `JOINT_RANGES` adds `min_limit`, `max_limit` and `home` (degrees from zero):
 
-1. "Shoulder joint, vertical": sets zero
-2. "Shoulder joint, home"
-3. "Shoulder joint, min limit": the back end (negative angles)
-4. "Shoulder joint, max limit": the forward end (positive angles)
+| Joint | Min | Max | Home |
+|---|---|---|---|
+| Base | −90 | +90 | 0 |
+| Shoulder | −52.3 | +102.7 | −22.9 |
+| Elbow | −5.8 | +137.4 | 0 |
+| Wrist tilt | −90 | +90 | −51.9 |
+| Wrist rotate | −90 | +90 | 0 |
 
-…then the same for the elbow, and so on. After the last joint: "Calibration saved". Back cancels ("Calibration cancelled") and nothing is saved; joints not walked through keep their saved values.
+A joint without a saved zero has no limits or home (the base, until its encoder goes in). Home is the pose that sits well with gravity when power is off.
 
-Prompts are printed to the journal (`journalctl --user-unit marty -f`) and spoken through the voice client (below). The sequence lives in `calibration.py`.
+The dashboard (`dashboard/app.py`, port 8080) is its own service, so a fault there can't stall the control loop. `main.py` publishes state as JSON on ZMQ PUB 5557 at 5 Hz and answers commands on ZMQ REP 5558: `{"cmd": "calibrate", "joint": j}`, `{"cmd": "home_gripper"}`, `{"cmd": "cancel"}`.
 
-As of 2026-10-27: shoulder home −21.4°, limits −52.5° / +96.8°; elbow home +149.8°, limits −62.9° / +149.8° (home on the limit, see step 4 above).
+Prompts are printed to the journal (`journalctl --user-unit marty -f`) and spoken through the voice client (below).
 
 ### Voice
 
@@ -207,11 +212,11 @@ Publishing never blocks; prompts are dropped if no client is listening. `voice/l
 
 ### Go home (Back button)
 
-Drives every joint with a saved home toward it using the encoder, at ~8°/s, slowing within 10° and stopping within 1°. Any stick input cancels. It stops if an encoder reading drops out.
+Drives joints with a saved home to it using the encoder, **one at a time in this order: wrist rotate, shoulder, base, elbow, wrist tilt** (`HOME_ORDER`), to avoid running into things. Each goes at up to ~8°/s, slowing within 10° and stopping within 1°. Joints without a home are skipped. Any stick input cancels. It stops if an encoder reading drops out.
 
 ### Soft limits
 
-Enforced in `Arm.step()`, which both the joystick loop and `robot_server.py` go through, so an agent can't bypass them. They're off only while calibrating.
+Enforced in `Arm.step()`, which both the joystick loop and `robot_server.py` go through, so an agent can't bypass them. They're off only for the joint being calibrated.
 
 - Within 10° of a limit, motion toward it is capped at ~5°/s
 - 1° short of a limit, motion toward it is blocked; motion away is always allowed
