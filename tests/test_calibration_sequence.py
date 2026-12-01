@@ -2,7 +2,8 @@ import pytest
 
 from core import robot
 from core.calibration import (Calibration, CANCELLED, SAVED, STARTED,
-                         GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED)
+                         GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED,
+                         HOME_OUTSIDE_LIMITS)
 from test_calibration import make_arm
 
 
@@ -121,3 +122,19 @@ def test_press_reports_when_gripper_homing_blocked(arm):
 
 def test_press_without_a_gripper_reports_no_blocking(arm):
     assert not Calibration(arm, say=lambda s: None).press()
+
+
+def test_home_outside_limits_redoes_the_joint_from_home(arm):
+    said = []
+    cal = Calibration(arm, say=said.append)
+    # home -59.5 is within 1 deg of min -60: homing would stop short and never arrive
+    run(cal, arm, [{1: 919}, {1: raw_at(-59.5)}, {1: raw_at(-60)}, {1: raw_at(55)}])
+    assert said[-2:] == [HOME_OUTSIDE_LIMITS, "Shoulder joint, home"]
+    run_more = [{1: raw_at(-25)}, {1: raw_at(-60)}, {1: raw_at(55)},
+                {2: 2000}, {2: 2100}, {2: 1900}, {2: 2200}]
+    for reading in run_more:
+        for j, raw in reading.items():
+            arm.encoders[j] = raw
+        cal.press()
+    assert said[-1] == SAVED
+    assert arm.load_calibration()[1]['home'] == pytest.approx(-25, abs=0.1)

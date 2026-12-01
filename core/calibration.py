@@ -5,6 +5,7 @@ Start begins and then captures each step; Back cancels. Every prompt goes throug
 Only joints with an encoder reading when calibration starts are walked through.
 The gripper, if present, homes itself first (stalls into each hard stop).
 """
+from core.robot import LIMIT_MARGIN_DEG
 
 JOINT_NAMES = ['Base', 'Shoulder', 'Elbow', 'Wrist tilt', 'Wrist rotate']
 
@@ -27,6 +28,7 @@ CANCELLED = "Calibration cancelled"
 GRIPPER_HOMING = "Homing gripper"
 GRIPPER_HOMED = "Gripper homed"
 GRIPPER_FAILED = "Gripper homing failed. Gripper locked"
+HOME_OUTSIDE_LIMITS = "Home must be inside the limits. Again"
 
 
 def prompt(joint, step):
@@ -34,7 +36,7 @@ def prompt(joint, step):
 
 
 # Everything calibration can say, so the voice can render it ahead of time
-PHRASES = [STARTED] + [prompt(j, s) for j in range(len(JOINT_NAMES)) for s in range(len(STEPS))] + [SAVED, CANCELLED, GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED]
+PHRASES = [STARTED] + [prompt(j, s) for j in range(len(JOINT_NAMES)) for s in range(len(STEPS))] + [SAVED, CANCELLED, GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED, HOME_OUTSIDE_LIMITS]
 
 
 class Calibration:
@@ -74,8 +76,14 @@ class Calibration:
 
         self.step += 1
         if self.step == len(STEPS):
-            if not min(cal['min_limit'], cal['max_limit']) < cal['home'] < max(cal['min_limit'], cal['max_limit']):
-                print(f"CALIBRATE: WARNING joint {j} home is not between its limits")
+            lo, hi = sorted((cal['min_limit'], cal['max_limit']))
+            if not lo + LIMIT_MARGIN_DEG < cal['home'] < hi - LIMIT_MARGIN_DEG:
+                # Homing stops LIMIT_MARGIN_DEG short of a limit, so it would never arrive
+                print(f"CALIBRATE: joint {j} home {cal['home']} not inside {lo}..{hi}, redoing from home")
+                self.say(HOME_OUTSIDE_LIMITS)
+                self.step = 1  # back to the home step; keep vertical
+                self._prompt()
+                return
             self.step = 0
             self.joint += 1
         if self.joint == len(self.joints):
