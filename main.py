@@ -1,30 +1,25 @@
-import numpy as np
+import time
 
-from core import controller
+from pygame_controllers import BUTTONS, Pad
+
 from core.calibration import Calibration
-from core.dashboard_link import DashboardLink, handle, state
+from core.controller import action_from, on_disconnect
+from core.dashboard_link import DashboardLink, handle, state as dashboard_state
 from core.robot import Arm
 from voice.link import VoicePublisher
 
-from core.controller import Controller
-import pygame
-import time
-
 robot = Arm()
 
-controller = Controller()
-
-# Action is [x_speed, y_speed] in µs delay (smaller = faster, sign = direction)
-# 500 µs = ~1000 steps/sec per motor
-# action = np.array([500, 500])
-print("Controller connected. Use left stick to move robot. Ctrl+C to exit.")
+# Don't wait for a pad: the arm loop and dashboard run without one (arm still),
+# and plugging one in later just works.
+pad = Pad(wait=False)
+print("Use the sticks to move the arm. Ctrl+C to exit.")
 
 COMMAND_RATE_HZ = 50  # Send commands at 50Hz max
 command_interval = 1.0 / COMMAND_RATE_HZ
 
-# Logitech Dual Action, confirmed 2026-10-19
-START_BUTTON = 9  # lock the zero of the joint picked on the dashboard
-BACK_BUTTON = 8   # go home; cancels calibration in progress
+# Start: lock the zero of the joint picked on the dashboard
+# Back: go home; cancels calibration in progress
 
 calibration = Calibration(robot, say=VoicePublisher().say)
 dashboard = DashboardLink()
@@ -32,6 +27,7 @@ STATE_EVERY = COMMAND_RATE_HZ // 5  # publish state at 5 Hz
 loop_count = 0
 
 homing = False
+was_connected = pad.connected
 
 while True:
     loop_start = time.time()
@@ -39,17 +35,23 @@ while True:
     # Drain STATE every pass so the serial buffer never fills while sticks are idle
     robot.get_position()
 
-    # Process pygame events (required for joystick to update)
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:  # SDL turns SIGTERM/SIGINT into QUIT
-            robot.stop()
-            raise SystemExit
-        if event.type == pygame.JOYBUTTONDOWN:
-            print(f"button {event.button} pressed")
-            if event.button == START_BUTTON:
+    pad_state = pad.read()
+    if pad.quit_requested:  # SDL turns SIGTERM/SIGINT into QUIT
+        robot.stop()
+        raise SystemExit
+
+    if was_connected and not pad_state.connected:
+        on_disconnect(robot, calibration)
+        homing = False
+    was_connected = pad_state.connected
+
+    for name in BUTTONS:
+        if pad.pressed(name):
+            print(f"{name} pressed")
+            if name == 'Start':
                 homing = False
                 calibration.press()
-            elif event.button == BACK_BUTTON:
+            elif name == 'Back':
                 if calibration.active:
                     calibration.cancel()
                 else:
@@ -59,15 +61,15 @@ while True:
     if dashboard.poll(lambda cmd: handle(cmd, calibration)):
         # Gripper homing blocked for seconds; presses made while waiting are
         # stale (a stale Start would lock a zero)
-        pygame.event.clear(pygame.JOYBUTTONDOWN)
+        pad.clear_presses()
     if calibration.active and homing:
         homing = False  # calibrating a joint from the dashboard stops homing
         print("HOME: cancelled by calibration")
     loop_count += 1
     if loop_count % STATE_EVERY == 0:
-        dashboard.publish(state(robot, calibration))
+        dashboard.publish(dashboard_state(robot, calibration))
 
-    action = controller.get_action()
+    action = action_from(pad_state)
 
     if action is not None:
         if homing:
@@ -75,7 +77,7 @@ while True:
             print("HOME: cancelled by stick input")
         print(action)
         robot.step(action)
-    elif homing:
+    elif homing and pad_state.ready:  # never home on a pad that isn't live
         home_action = robot.home_action()
         if home_action is None:
             homing = False
