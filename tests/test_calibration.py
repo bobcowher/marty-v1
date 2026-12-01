@@ -12,6 +12,7 @@ def make_arm(encoders, calibration):
     arm.encoders = encoders
     arm.calibration = calibration
     arm._read_state = lambda: None
+    arm.gripper = None
     return arm
 
 
