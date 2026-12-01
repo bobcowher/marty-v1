@@ -122,3 +122,23 @@ def test_save_writes_only_zeros(tmp_path, monkeypatch):
 def test_elbow_reads_positive_away_from_rest():
     arm = make_arm([-1, -1, 3875 + 100, -1, -1], {2: {'zero_raw': 3875}})
     assert arm.joint_pos()[2] == pytest.approx(100 * 360 / 4096)
+
+
+def test_home_action_moves_spinner_before_shoulder():
+    cal = {1: {'zero_raw': 919, 'home': -25.1}, 4: {'zero_raw': 0, 'home': 0}}
+    arm = make_arm([-1, 919 + 500, -1, -1, 300], cal)
+    a = arm.home_action()
+    assert a[4] != 0 and a[1] == 0
+
+
+def test_home_action_moves_to_next_joint_once_first_is_home():
+    cal = {1: {'zero_raw': 919, 'home': -25.1}, 4: {'zero_raw': 0, 'home': 0}}
+    arm = make_arm([-1, 919 + 500, -1, -1, 0], cal)
+    a = arm.home_action()
+    assert a[4] == 0 and a[1] != 0
+
+
+def test_home_action_skips_joints_without_a_home():
+    cal = {1: {'zero_raw': 919, 'home': -25.1}}   # base and spinner uncalibrated
+    arm = make_arm([-1, 919 + 500, -1, -1, -1], cal)
+    assert arm.home_action()[1] != 0

@@ -211,25 +211,32 @@ class Arm():
         return pos
 
     def home_action(self):
-        """Action that moves calibrated joints toward home, or None once all are within tolerance."""
+        """Action that moves one joint toward home, or None once all are within tolerance.
+
+        Joints go one at a time in HOME_ORDER; joints without a home are skipped.
+        """
         homed = {j: cal for j, cal in self.calibration.items() if 'home' in cal}
         if not homed:
-            print("No home saved - press Start to calibrate")
+            print("No home saved - calibrate a joint from the dashboard")
             return None
 
         pos = self.joint_pos()
-        action = np.zeros(6)
-        for j, cal in homed.items():
+        for j in homed:
             if math.isnan(pos[j]):
                 print(f"No encoder reading on joint {j} - homing stopped")
                 return None
-            err = cal['home'] - pos[j]
+
+        for j in HOME_ORDER:
+            if j not in homed:
+                continue
+            err = homed[j]['home'] - pos[j]
             if abs(err) <= HOME_TOLERANCE_DEG:
                 continue
             speed = HOME_MIN_SPEED + (HOME_MAX_SPEED - HOME_MIN_SPEED) * min(abs(err) / HOME_SLOW_DEG, 1.0)
+            action = np.zeros(6)
             action[j] = ACTION_SIGN[j] * np.sign(err) * speed
-
-        return None if np.all(action == 0) else action
+            return action
+        return None
 
     def _apply_limits(self, action):
         """Slow, then block, motion toward a joint's calibrated limits; block it entirely with no reading."""
