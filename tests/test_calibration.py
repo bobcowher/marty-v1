@@ -1,3 +1,4 @@
+import json
 import math
 
 import numpy as np
@@ -50,9 +51,10 @@ def test_home_action_stops_on_lost_encoder():
 
 def test_save_calibration_merges(tmp_path, monkeypatch):
     monkeypatch.setattr(robot, 'CALIBRATION_FILE', str(tmp_path / 'cal.json'))
-    arm = make_arm([-1] * 5, {0: {'zero_raw': 7}})
-    arm.save_calibration({1: {'zero_raw': 1556, 'home': -30.0}})
-    assert arm.load_calibration() == {0: {'zero_raw': 7}, 1: {'zero_raw': 1556, 'home': -30.0}}
+    arm = make_arm([-1] * 5, {0: robot._derive(0, 7)})
+    arm.save_calibration({1: {'zero_raw': 1556}})
+    loaded = arm.load_calibration()
+    assert loaded[0]['zero_raw'] == 7 and loaded[1]['zero_raw'] == 1556
 
 
 # Shoulder from the real calibration: forward is a negative action, back is positive
@@ -96,3 +98,27 @@ def test_limits_block_joint_without_reading():
     arm = make_arm([-1, -1, -1, -1, -1], LIMITS)
     assert shoulder_action(arm, FORWARD) == 0
     assert shoulder_action(arm, BACK) == 0
+
+
+def test_load_derives_limits_and_home_from_zero(tmp_path, monkeypatch):
+    path = tmp_path / 'cal.json'
+    path.write_text('{"1": {"zero_raw": 943}, "2": {"zero_raw": 3875}}')
+    monkeypatch.setattr(robot, 'CALIBRATION_FILE', str(path))
+    cal = Arm.load_calibration()
+    assert cal[1] == {'zero_raw': 943, 'min_limit': -52.3, 'max_limit': 102.7, 'home': -22.9}
+    assert cal[2] == {'zero_raw': 3875, 'min_limit': -5.8, 'max_limit': 137.4, 'home': 0}
+    assert 0 not in cal and 4 not in cal
+
+
+def test_save_writes_only_zeros(tmp_path, monkeypatch):
+    path = tmp_path / 'cal.json'
+    monkeypatch.setattr(robot, 'CALIBRATION_FILE', str(path))
+    arm = make_arm([-1] * 5, Arm.load_calibration())
+    arm.save_calibration({3: {'zero_raw': 1858}})
+    assert json.loads(path.read_text()) == {'3': {'zero_raw': 1858}}
+    assert arm.calibration[3]['home'] == -51.9
+
+
+def test_elbow_reads_positive_away_from_rest():
+    arm = make_arm([-1, -1, 3875 + 100, -1, -1], {2: {'zero_raw': 3875}})
+    assert arm.joint_pos()[2] == pytest.approx(100 * 360 / 4096)

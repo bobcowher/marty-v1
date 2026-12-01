@@ -14,14 +14,30 @@ ENCODER_COUNTS = 4096
 
 # Raw encoder counts -> degrees, chosen so forward of vertical is positive.
 # Shoulder: raw reading rises as the arm goes back, so -1 (calibration, 2026-10-19).
-# Elbow: same, -1 (encoder_check.py 2, 2026-10-27).
-ANGLE_SIGN = [1, -1, -1, 1, 1]
+# Elbow: zero is its rest pose, positive runs from rest toward the far end, +1 (2026-11-30).
+ANGLE_SIGN = [1, -1, 1, 1, 1]
 
 # +1 if a positive action increases that joint's angle. Shoulder: positive action
 # raises the raw reading (encoder_check.py), i.e. moves the arm back, so -1.
-# Elbow: positive action moves the forearm up/back, so -1 (2026-10-27).
-# Only the shoulder and elbow are verified; set the others when their encoders go in.
-ACTION_SIGN = [1, -1, -1, 1, 1]
+# Elbow: positive action moves the forearm up/back (2026-10-27), which lowers the
+# angle under the old -1 sign and raises it under the new +1, so +1 (2026-11-30).
+# Tilt: +1, confirmed by tools/go_home (2026-11-30).
+ACTION_SIGN = [1, -1, 1, 1, 1]
+
+# Fixed range per joint in degrees from its zero: (min_limit, max_limit, home).
+# Calibration only sets each joint's zero; limits and home come from here.
+# Home is the pose that sits well with gravity when power is off.
+JOINT_RANGES = {
+    0: (-90.0, 90.0, 0.0),      # base: 0 = arm straight
+    1: (-52.3, 102.7, -22.9),   # shoulder: 0 = vertical
+    2: (-5.8, 137.4, 0.0),      # elbow: 0 = at rest
+    3: (-90.0, 90.0, -51.9),    # tilt: 0 = straight, no tilt
+    4: (-90.0, 90.0, 0.0),      # spinner: 0 = straight
+}
+
+# Back homes one joint at a time in this order, to avoid running into things:
+# spinner, shoulder, base, elbow, tilt.
+HOME_ORDER = [4, 1, 0, 2, 3]
 
 HOME_TOLERANCE_DEG = 1.0
 HOME_SLOW_DEG = 10.0     # start slowing down this far from home
@@ -35,10 +51,11 @@ LIMIT_SLOW_SPEED = 0.15  # ~5 deg/s on the shoulder, ~1 deg of overshoot
 LIMIT_MARGIN_DEG = 1.0   # block motion toward a limit this far short of it
 
 
-def _order_limits(cal):
-    """min_limit is the smaller angle, whichever end was captured first."""
-    if 'min_limit' in cal and 'max_limit' in cal and cal['min_limit'] > cal['max_limit']:
-        cal['min_limit'], cal['max_limit'] = cal['max_limit'], cal['min_limit']
+
+def _derive(joint, zero_raw):
+    """A joint's calibration entry: its zero plus the fixed range and home."""
+    lo, hi, home = JOINT_RANGES[joint]
+    return {'zero_raw': zero_raw, 'min_limit': lo, 'max_limit': hi, 'home': home}
 
 
 class Arm():
@@ -74,7 +91,8 @@ class Arm():
         # Raw AS5600 angle per joint, 0-4095; -1 = no sensor, no magnet, or read error
         self.encoders = [-1, -1, -1, -1, -1]
 
-        # {joint: {'zero_raw', 'home', 'min_limit', 'max_limit'}}, angles in degrees
+        # {joint: {'zero_raw', 'home', 'min_limit', 'max_limit'}}, angles in degrees;
+        # only zero_raw is saved, the rest comes from JOINT_RANGES
         self.calibration = self.load_calibration()
 
         # Only calibration turns this off, so it can jog past the old limits
@@ -240,21 +258,19 @@ class Arm():
 
     @staticmethod
     def load_calibration():
+        """{joint: {'zero_raw', 'min_limit', 'max_limit', 'home'}} for each joint with a saved zero."""
         if not os.path.exists(CALIBRATION_FILE):
             return {}
         with open(CALIBRATION_FILE) as f:
-            calibration = {int(j): cal for j, cal in json.load(f).items()}
-        for cal in calibration.values():
-            _order_limits(cal)
-        return calibration
+            return {int(j): _derive(int(j), cal['zero_raw']) for j, cal in json.load(f).items()}
 
     def save_calibration(self, captured):
-        """Merge captured joints into the calibration file; other joints keep their values."""
-        for cal in captured.values():
-            _order_limits(cal)
-        self.calibration.update(captured)
+        """Merge captured zeros into the calibration; the file stores zeros only."""
+        for j, cal in captured.items():
+            self.calibration[j] = _derive(j, cal['zero_raw'])
         with open(CALIBRATION_FILE, 'w') as f:
-            json.dump({str(j): cal for j, cal in sorted(self.calibration.items())}, f, indent=2)
+            json.dump({str(j): {'zero_raw': cal['zero_raw']} for j, cal in sorted(self.calibration.items())},
+                      f, indent=2)
 
     @staticmethod
     def get_arduino_port():

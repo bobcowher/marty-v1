@@ -28,30 +28,6 @@ def run(cal, arm, readings):
         cal.press()
 
 
-def test_walks_each_joint_in_turn_then_saves(arm):
-    said = []
-    cal = Calibration(arm, say=said.append)
-    run(cal, arm, [
-        {1: 919}, {1: raw_at(-25)}, {1: raw_at(-60)}, {1: raw_at(55)},
-        {2: 2000}, {2: 2100}, {2: 1900}, {2: 2200},
-    ])
-    assert said == [
-        STARTED,
-        "Shoulder joint, vertical", "Shoulder joint, home",
-        "Shoulder joint, min limit", "Shoulder joint, max limit",
-        "Elbow joint, vertical", "Elbow joint, home",
-        "Elbow joint, min limit", "Elbow joint, max limit",
-        SAVED,
-    ]
-    assert not cal.active
-    saved = arm.load_calibration()
-    assert saved[1]['zero_raw'] == 919
-    assert saved[1]['home'] == pytest.approx(-25, abs=0.1)
-    assert saved[1]['min_limit'] == pytest.approx(-60, abs=0.1)
-    assert saved[1]['max_limit'] == pytest.approx(55, abs=0.1)
-    assert saved[2]['zero_raw'] == 2000
-
-
 def test_cancel_saves_nothing(arm):
     said = []
     cal = Calibration(arm, say=said.append)
