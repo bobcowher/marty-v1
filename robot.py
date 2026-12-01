@@ -162,6 +162,11 @@ class Arm():
         self.server.write(b"STOP 0 0 0 0 0 0\n")
         return self.position
 
+    def home_gripper(self):
+        """Stop the joints, then home the gripper. True on success."""
+        self.stop()
+        return self.gripper.home()
+
     def get_position(self):
         """Get latest position without sending a command."""
         self._read_state()

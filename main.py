@@ -44,7 +44,10 @@ while True:
             print(f"button {event.button} pressed")
             if event.button == START_BUTTON:
                 homing = False
-                calibration.press()
+                if calibration.press():
+                    # Gripper homing blocked for seconds; presses made while
+                    # waiting are stale and would capture calibration steps
+                    pygame.event.clear(pygame.JOYBUTTONDOWN)
             elif event.button == BACK_BUTTON:
                 if calibration.active:
                     calibration.cancel()

@@ -51,3 +51,11 @@ def test_step_without_gripper_still_moves_the_arm():
 def test_get_position_reports_gripper():
     arm = arm_with(gripper=FakeGripper(position=500))
     assert arm.get_position()[5] == 500
+
+
+def test_home_gripper_stops_the_arm_then_homes():
+    g = FakeGripper(position=500)
+    g.home = lambda: True
+    arm = arm_with(gripper=g)
+    assert arm.home_gripper() is True
+    assert arm.server.sent[-1].startswith(b'STOP')
