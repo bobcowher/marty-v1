@@ -1,6 +1,6 @@
 import argparse
 import zmq
-from robot import Arm
+from core.robot import Arm
 
 
 def main():

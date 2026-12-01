@@ -1,4 +1,4 @@
-from check_home import home_problems, parse_encoders
+from tools.check_home import home_problems, parse_encoders
 
 CAL = {1: {'zero_raw': 1000, 'home': 0.0}, 2: {'zero_raw': 2000, 'home': 0.0}}
 

@@ -67,13 +67,18 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
 ## Architecture
 
 - `firmware/firmware.ino` — Arduino: non-blocking velocity control via `micros()` timing, servo via `Servo.h`
-- `robot.py` — `Arm` class: serial interface, sends `MOVE` commands, tracks position
-- `controller.py` — 8BitDo joystick mapping with deadzone and scaling
 - `main.py` — 50Hz control loop; Start/Back buttons for calibration and go-home
-- `robot_server.py` / `robot_env.py` — ZMQ backend and gym env for RL
-- `calibration.py` — per-joint calibration sequence and its spoken prompts
-- `voice/`, `voice_link.py` — robot voice, and the ZMQ bridge that speaks it on another machine
-- `encoder_check.py` — moves the shoulder ~9° and back, compares encoder change to step count
+- `core/` — runs on the robot
+  - `robot.py` — `Arm` class: serial interface, sends `MOVE` commands, tracks position
+  - `gripper.py` — bus-servo gripper driver and homing
+  - `controller.py` — 8BitDo joystick mapping with deadzone and scaling
+  - `calibration.py` — per-joint calibration sequence and its spoken prompts
+- `voice/` — robot voice (runs on the desktop for now); `link.py` is the ZMQ bridge: `main.py` publishes prompts, `python -m voice.link` speaks them
+- `server/` — `robot_server.py` / `robot_env.py`: ZMQ backend and gym env for RL
+- `tools/` — run by hand from the repo root, e.g. `python -m tools.encoder_check`
+  - `check_home.py` — `deploy.sh` runs it to refuse a flash unless the arm is at home
+  - `encoder_check.py` — moves the shoulder ~9° and back, compares encoder change to step count
+- `docs/` — `hardwarespec.md` (VREF and wiring reference) and old `lsusb` snapshots
 - `firmware/i2c_scan/` — bring-up sketch: scans the mux and prints raw AS5600 readings
 - `build.sh` — compile and upload via arduino-cli
 
@@ -137,7 +142,7 @@ You'll need marty powered up with the gamepad connected, and this desktop (the o
 2. **Start the voice on the desktop.** Run this and leave it running:
    ```bash
    conda activate marty-v1
-   python voice_link.py          # prints "Listening to tcp://marty.local:5556"
+   python -m voice.link     # prints "Listening to tcp://marty.local:5556"
    ```
 3. **Press Start.** Marty says "Calibration started", then "Shoulder joint, vertical".
 4. **For each prompt, jog the joint there with the sticks, then press Start.** Each joint gets four positions:
@@ -152,7 +157,7 @@ You'll need marty powered up with the gamepad connected, and this desktop (the o
 Things to know:
 - **Soft limits are off while calibrating.** That's so you can reach the old limits and beyond. Watch the arm.
 - **Back cancels**, and nothing is saved. Every joint with an encoder gets redone each time; there's no way to do just one yet.
-- **Silence?** Check that `voice_link.py` is still running. Then watch `ssh marty 'journalctl --user-unit marty -f'`. Every prompt is logged there as `SAY: …`, so you can follow along by reading even without the voice. If nothing at all happens on Start, the journal will say there are no encoder readings.
+- **Silence?** Check that `voice/link.py` is still running. Then watch `ssh marty 'journalctl --user-unit marty -f'`. Every prompt is logged there as `SAY: …`, so you can follow along by reading even without the voice. If nothing at all happens on Start, the journal will say there are no encoder readings.
 - **Checking the result:** `ssh marty cat marty-v1/calibration.json`. If something is slightly off, you can edit that file directly; angles are in degrees.
 
 ## Encoders
@@ -195,10 +200,10 @@ Until then, `main.py` publishes each prompt over ZMQ (PUB, port 5556) and a clie
 ```bash
 pip install piper-tts pyzmq
 python -m piper.download_voices en_US-lessac-medium --data-dir ~/.local/share/piper-voices
-python voice_link.py              # connects to marty.local:5556
+python -m voice.link          # connects to marty.local:5556
 ```
 
-Publishing never blocks; prompts are dropped if no client is listening. `voice_link.py` goes away once the robot has its own speaker.
+Publishing never blocks; prompts are dropped if no client is listening. `voice/link.py` goes away once the robot has its own speaker.
 
 ### Go home (Back button)
 

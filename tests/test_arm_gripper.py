@@ -1,7 +1,7 @@
 from test_calibration import make_arm
 
 
-class FakeMega:
+class MockMega:
     in_waiting = 0
 
     def __init__(self):
@@ -11,7 +11,7 @@ class FakeMega:
         self.sent.append(data)
 
 
-class FakeGripper:
+class MockGripper:
 
     def __init__(self, position):
         self._position = position
@@ -26,7 +26,7 @@ class FakeGripper:
 
 def arm_with(gripper):
     arm = make_arm([-1] * 5, {})
-    arm.server = FakeMega()
+    arm.server = MockMega()
     arm.enforce_limits = False
     arm.position = [0] * 5 + [90]
     arm.gripper = gripper
@@ -34,7 +34,7 @@ def arm_with(gripper):
 
 
 def test_step_drives_gripper_and_reports_its_position():
-    arm = arm_with(gripper=FakeGripper(position=777))
+    arm = arm_with(gripper=MockGripper(position=777))
     pos = arm.step([0, 0, 0, 0, 0, 1])
     assert arm.gripper.steps == [1]
     assert pos[5] == 777
@@ -49,12 +49,12 @@ def test_step_without_gripper_still_moves_the_arm():
 
 
 def test_get_position_reports_gripper():
-    arm = arm_with(gripper=FakeGripper(position=500))
+    arm = arm_with(gripper=MockGripper(position=500))
     assert arm.get_position()[5] == 500
 
 
 def test_home_gripper_stops_the_arm_then_homes():
-    g = FakeGripper(position=500)
+    g = MockGripper(position=500)
     g.home = lambda: True
     arm = arm_with(gripper=g)
     assert arm.home_gripper() is True

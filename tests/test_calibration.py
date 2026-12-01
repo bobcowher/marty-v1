@@ -3,8 +3,8 @@ import math
 import numpy as np
 import pytest
 
-import robot
-from robot import Arm
+from core import robot
+from core.robot import Arm
 
 
 def make_arm(encoders, calibration):

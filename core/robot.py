@@ -7,9 +7,9 @@ import subprocess
 import time
 import numpy as np
 
-from gripper import Gripper
+from core.gripper import Gripper
 
-CALIBRATION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calibration.json')
+CALIBRATION_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'calibration.json')
 ENCODER_COUNTS = 4096
 
 # Raw encoder counts -> degrees, chosen so forward of vertical is positive.
