@@ -39,7 +39,7 @@
 #define RAMP_INTERVAL_US 1000
 #define RAMP_START_RATE 800.0   // steps/s it may jump to from rest; clean up to 1250
 #define E1_ACCEL 4000.0         // steps/s^2: 0 to full speed in ~0.6s
-#define E1_MAX_RATE 3000.0      // steps/s cap, under the measured ceiling
+#define E1_MAX_RATE 2000.0      // steps/s cap; 3000 stalled at full stick under load (2026-11-30)
 #define SERVO_STEP_SIZE 2  // Degrees per servo step command
 #define SERVO_MIN 0
 #define SERVO_MAX 180
