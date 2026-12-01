@@ -50,6 +50,13 @@ LIMIT_SLOW_DEG = 10.0    # cap speed toward a limit within this distance
 LIMIT_SLOW_SPEED = 0.15  # ~5 deg/s on the shoulder, ~1 deg of overshoot
 LIMIT_MARGIN_DEG = 1.0   # block motion toward a limit this far short of it
 
+# Step delay (us) at the smallest action, per joint; full stick is 200 us for all.
+# The spinner is 3200 steps/rev, so 1800 us would be ~63 deg/s, too fast for homing
+# and the limit slow zone. 30000 us with a geometric curve gives ~5 deg/s at 0.15
+# (HOME_MIN_SPEED) and still reaches the firmware's 1200 steps/s cap near 3/4 stick.
+SLOWEST_DELAY_US = [1800, 1800, 1800, 1800, 30000]
+FASTEST_DELAY_US = 200
+
 
 
 def _derive(joint, zero_raw):
@@ -112,9 +119,6 @@ class Arm():
             observation: current position [x, y, z, e0, e1, gripper_ticks]
         """
 
-        MIN_DELAY = 200
-        MAX_DELAY = 1800
-
         action = np.array(action, dtype=float)
         if self.enforce_limits:
             action = self._apply_limits(action)
@@ -125,11 +129,15 @@ class Arm():
         signs = np.sign(motor_action)
         magnitudes = np.abs(motor_action)
 
-        # Map magnitude 0.1->1.0 to delay MAX->MIN
+        # Map magnitude 0.1->1.0 to delay slowest->fastest
         # t=0 at mag=0.1, t=1 at mag=1.0
         t = (magnitudes - 0.1) / 0.9
         t = np.clip(t, 0, 1)
-        delays = MAX_DELAY - t * (MAX_DELAY - MIN_DELAY)
+        slowest = np.array(SLOWEST_DELAY_US, dtype=float)
+        linear = slowest - t * (slowest - FASTEST_DELAY_US)
+        # A long slowest delay needs a geometric curve, or most of the stick is a crawl
+        geometric = slowest * (FASTEST_DELAY_US / slowest) ** t
+        delays = np.where(slowest > 1800, geometric, linear)
 
         delays[3] = int(delays[3] * 0.5)
 
