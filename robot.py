@@ -1,8 +1,43 @@
+import json
+import math
+import os
 import serial
 from serial.tools import list_ports
 import subprocess
 import time
 import numpy as np
+
+CALIBRATION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calibration.json')
+ENCODER_COUNTS = 4096
+
+# Raw encoder counts -> degrees, chosen so forward of vertical is positive.
+# Shoulder: raw reading rises as the arm goes back, so -1 (calibration, 2026-10-19).
+# Elbow: same, -1 (encoder_check.py 2, 2026-10-27).
+ANGLE_SIGN = [1, -1, -1, 1, 1]
+
+# +1 if a positive action increases that joint's angle. Shoulder: positive action
+# raises the raw reading (encoder_check.py), i.e. moves the arm back, so -1.
+# Elbow: positive action moves the forearm up/back, so -1 (2026-10-27).
+# Only the shoulder and elbow are verified; set the others when their encoders go in.
+ACTION_SIGN = [1, -1, -1, 1, 1]
+
+HOME_TOLERANCE_DEG = 1.0
+HOME_SLOW_DEG = 10.0     # start slowing down this far from home
+HOME_MIN_SPEED = 0.15    # normalized action, ~5 deg/s on the shoulder
+HOME_MAX_SPEED = 0.5     # ~8 deg/s on the shoulder
+
+# Soft limits. The encoder reaches us up to ~200ms late, so slow down well
+# before a limit and stop a little short of it.
+LIMIT_SLOW_DEG = 10.0    # cap speed toward a limit within this distance
+LIMIT_SLOW_SPEED = 0.15  # ~5 deg/s on the shoulder, ~1 deg of overshoot
+LIMIT_MARGIN_DEG = 1.0   # block motion toward a limit this far short of it
+
+
+def _order_limits(cal):
+    """min_limit is the smaller angle, whichever end was captured first."""
+    if 'min_limit' in cal and 'max_limit' in cal and cal['min_limit'] > cal['max_limit']:
+        cal['min_limit'], cal['max_limit'] = cal['max_limit'], cal['min_limit']
+
 
 class Arm():
 
@@ -10,7 +45,7 @@ class Arm():
         # Controls -
         # action [base, shoulder]
         # base - positive = right, negative = left
-        # shoulder - positive = forward, negative = back
+        # shoulder - positive = back, negative = forward (confirmed by encoder, 2026-10-19)
 
         if serial_interface is None:
             serial_interface = self.get_arduino_port()
@@ -34,6 +69,13 @@ class Arm():
         # Raw AS5600 angle per joint, 0-4095; -1 = no sensor, no magnet, or read error
         self.encoders = [-1, -1, -1, -1, -1]
 
+        # {joint: {'zero_raw', 'home', 'min_limit', 'max_limit'}}, angles in degrees
+        self.calibration = self.load_calibration()
+
+        # Only calibration turns this off, so it can jog past the old limits
+        self.enforce_limits = True
+        self._limited = set()  # joints currently held by a limit, for logging changes
+
     def step(self, action):
         """
         Send velocity command. Motors continue at this velocity until next command.
@@ -49,6 +91,10 @@ class Arm():
 
         MIN_DELAY = 200
         MAX_DELAY = 1800
+
+        action = np.array(action, dtype=float)
+        if self.enforce_limits:
+            action = self._apply_limits(action)
 
         motor_action = action[:5]
         servo_step = int(action[5])
@@ -110,6 +156,83 @@ class Arm():
     def reset_position(self):
         """Reset position tracking to zero."""
         self.position = [0, 0, 0, 0, 0, 90]
+
+    def raw_to_deg(self, joint, raw, zero_raw):
+        """Degrees from zero, wrapped to [-180, 180)."""
+        counts = (raw - zero_raw + ENCODER_COUNTS // 2) % ENCODER_COUNTS - ENCODER_COUNTS // 2
+        return ANGLE_SIGN[joint] * counts * 360.0 / ENCODER_COUNTS
+
+    def joint_pos(self):
+        """Joint angles in degrees from vertical; NaN where a joint is uncalibrated or has no reading."""
+        self._read_state()
+        pos = [math.nan] * 5
+        for j, cal in self.calibration.items():
+            if self.encoders[j] >= 0:
+                pos[j] = self.raw_to_deg(j, self.encoders[j], cal['zero_raw'])
+        return pos
+
+    def home_action(self):
+        """Action that moves calibrated joints toward home, or None once all are within tolerance."""
+        homed = {j: cal for j, cal in self.calibration.items() if 'home' in cal}
+        if not homed:
+            print("No home saved - press Start to calibrate")
+            return None
+
+        pos = self.joint_pos()
+        action = np.zeros(6)
+        for j, cal in homed.items():
+            if math.isnan(pos[j]):
+                print(f"No encoder reading on joint {j} - homing stopped")
+                return None
+            err = cal['home'] - pos[j]
+            if abs(err) <= HOME_TOLERANCE_DEG:
+                continue
+            speed = HOME_MIN_SPEED + (HOME_MAX_SPEED - HOME_MIN_SPEED) * min(abs(err) / HOME_SLOW_DEG, 1.0)
+            action[j] = ACTION_SIGN[j] * np.sign(err) * speed
+
+        return None if np.all(action == 0) else action
+
+    def _apply_limits(self, action):
+        """Slow, then block, motion toward a joint's calibrated limits; block it entirely with no reading."""
+        pos = self.joint_pos()
+        limited = set()
+        for j, cal in self.calibration.items():
+            if 'max_limit' not in cal or action[j] == 0:
+                continue
+            if math.isnan(pos[j]):
+                action[j] = 0  # no reading: don't move a joint we can't see
+                limited.add(j)
+                continue
+            # Which way the angle will move, and how far until the limit that way
+            moving = ACTION_SIGN[j] * np.sign(action[j])
+            room = cal['max_limit'] - pos[j] if moving > 0 else pos[j] - cal['min_limit']
+            if room <= LIMIT_MARGIN_DEG:
+                action[j] = 0
+                limited.add(j)
+            elif room <= LIMIT_SLOW_DEG:
+                action[j] = np.sign(action[j]) * min(abs(action[j]), LIMIT_SLOW_SPEED)
+
+        if limited != self._limited:
+            print(f"LIMIT: holding joints {sorted(limited)} pos={pos}")
+            self._limited = limited
+        return action
+
+    def load_calibration(self):
+        if not os.path.exists(CALIBRATION_FILE):
+            return {}
+        with open(CALIBRATION_FILE) as f:
+            calibration = {int(j): cal for j, cal in json.load(f).items()}
+        for cal in calibration.values():
+            _order_limits(cal)
+        return calibration
+
+    def save_calibration(self, captured):
+        """Merge captured joints into the calibration file; other joints keep their values."""
+        for cal in captured.values():
+            _order_limits(cal)
+        self.calibration.update(captured)
+        with open(CALIBRATION_FILE, 'w') as f:
+            json.dump({str(j): cal for j, cal in sorted(self.calibration.items())}, f, indent=2)
 
     def get_arduino_port(self):
         """Returns first Arduino port or None"""
