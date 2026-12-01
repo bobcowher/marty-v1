@@ -147,7 +147,7 @@ You'll need marty powered up with the gamepad connected, and this desktop (the o
 3. **Press Start.** Marty says "Calibration started", then "Shoulder joint, vertical".
 4. **For each prompt, jog the joint there with the sticks, then press Start.** Each joint gets four positions:
    - **vertical**: straight up. Every angle is measured from here.
-   - **home**: where Back sends it. Keep it a few degrees *inside* the limits, not on one. Homing stops 1° short of a limit, so a home sitting on a limit may never be reached.
+   - **home**: where Back sends it. Keep it a few degrees *inside* the limits, not on one. Homing stops 1° short of a limit, so a home within 1° of one would never be reached; calibration says "Home must be inside the limits" and asks for home again.
    - **min limit**: as far back as it can safely go.
    - **max limit**: as far forward as it can safely go.
 
@@ -189,7 +189,7 @@ Calibration is saved to `calibration.json` on the robot (not in git). Press Star
 
 Prompts are printed to the journal (`journalctl --user-unit marty -f`) and spoken through the voice client (below). The sequence lives in `calibration.py`.
 
-As of 2026-10-27: shoulder home −21.4°, limits −52.5° / +96.8°; elbow home +149.8°, limits −62.9° / +149.8° (home on the limit, see step 4 above).
+As of 2026-11-30: shoulder home −22.9°, limits −52.3° / +102.7°; elbow home +59.3°, limits −78.1° / +65.1°; wrist tilt home −51.9°, limits −86.7° / +92.5°.
 
 ### Voice
 
