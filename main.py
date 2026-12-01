@@ -3,7 +3,7 @@ import numpy as np
 from core import controller
 from core.calibration import Calibration
 from core.robot import Arm
-from core.voice_link import VoicePublisher
+from voice.link import VoicePublisher
 
 from core.controller import Controller
 import pygame

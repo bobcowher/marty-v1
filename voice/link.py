@@ -2,7 +2,7 @@
 a client on another machine speaks it. Delete this once voice.say runs on the robot.
 
 Robot side:   say = VoicePublisher().say
-Client side:  python -m core.voice_link [host]     (default marty.local)
+Client side:  python -m voice.link [host]     (default marty.local)
 """
 import sys
 
@@ -24,7 +24,7 @@ class VoicePublisher:
 
 
 def main():
-    from core import voice
+    import voice
     from core.calibration import PHRASES
 
     host = sys.argv[1] if len(sys.argv) > 1 else 'marty.local'

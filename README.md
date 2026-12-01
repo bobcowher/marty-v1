@@ -73,7 +73,7 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
   - `gripper.py` — bus-servo gripper driver and homing
   - `controller.py` — 8BitDo joystick mapping with deadzone and scaling
   - `calibration.py` — per-joint calibration sequence and its spoken prompts
-  - `voice/`, `voice_link.py` — robot voice, and the ZMQ bridge that speaks it on another machine
+- `voice/` — robot voice (runs on the desktop for now); `link.py` is the ZMQ bridge: `main.py` publishes prompts, `python -m voice.link` speaks them
 - `server/` — `robot_server.py` / `robot_env.py`: ZMQ backend and gym env for RL
 - `tools/` — run by hand from the repo root, e.g. `python -m tools.encoder_check`
   - `check_home.py` — `deploy.sh` runs it to refuse a flash unless the arm is at home
@@ -142,7 +142,7 @@ You'll need marty powered up with the gamepad connected, and this desktop (the o
 2. **Start the voice on the desktop.** Run this and leave it running:
    ```bash
    conda activate marty-v1
-   python -m core.voice_link     # prints "Listening to tcp://marty.local:5556"
+   python -m voice.link     # prints "Listening to tcp://marty.local:5556"
    ```
 3. **Press Start.** Marty says "Calibration started", then "Shoulder joint, vertical".
 4. **For each prompt, jog the joint there with the sticks, then press Start.** Each joint gets four positions:
@@ -157,7 +157,7 @@ You'll need marty powered up with the gamepad connected, and this desktop (the o
 Things to know:
 - **Soft limits are off while calibrating.** That's so you can reach the old limits and beyond. Watch the arm.
 - **Back cancels**, and nothing is saved. Every joint with an encoder gets redone each time; there's no way to do just one yet.
-- **Silence?** Check that `voice_link.py` is still running. Then watch `ssh marty 'journalctl --user-unit marty -f'`. Every prompt is logged there as `SAY: …`, so you can follow along by reading even without the voice. If nothing at all happens on Start, the journal will say there are no encoder readings.
+- **Silence?** Check that `voice/link.py` is still running. Then watch `ssh marty 'journalctl --user-unit marty -f'`. Every prompt is logged there as `SAY: …`, so you can follow along by reading even without the voice. If nothing at all happens on Start, the journal will say there are no encoder readings.
 - **Checking the result:** `ssh marty cat marty-v1/calibration.json`. If something is slightly off, you can edit that file directly; angles are in degrees.
 
 ## Encoders
@@ -193,17 +193,17 @@ As of 2026-10-27: shoulder home −21.4°, limits −52.5° / +96.8°; elbow hom
 
 ### Voice
 
-`core/voice/` speaks text in a small-robot voice: Piper TTS, then a filter in `core/voice/effects.py` (pitch up, warble, ring-mod buzz, bit-crush grit, small-speaker band-pass). Phrases are cached as WAVs in `~/.cache/marty-voice` and played with `aplay`. It knows nothing about the arm, so it can move onto the robot once it has a speaker.
+`voice/` speaks text in a small-robot voice: Piper TTS, then a filter in `voice/effects.py` (pitch up, warble, ring-mod buzz, bit-crush grit, small-speaker band-pass). Phrases are cached as WAVs in `~/.cache/marty-voice` and played with `aplay`. It knows nothing about the arm, so it can move onto the robot once it has a speaker.
 
 Until then, `main.py` publishes each prompt over ZMQ (PUB, port 5556) and a client on another machine speaks it:
 
 ```bash
 pip install piper-tts pyzmq
 python -m piper.download_voices en_US-lessac-medium --data-dir ~/.local/share/piper-voices
-python -m core.voice_link          # connects to marty.local:5556
+python -m voice.link          # connects to marty.local:5556
 ```
 
-Publishing never blocks; prompts are dropped if no client is listening. `voice_link.py` goes away once the robot has its own speaker.
+Publishing never blocks; prompts are dropped if no client is listening. `voice/link.py` goes away once the robot has its own speaker.
 
 ### Go home (Back button)
 
