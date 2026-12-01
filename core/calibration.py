@@ -1,117 +1,105 @@
-"""Guided calibration, one joint at a time: vertical, home, min limit, max limit.
+"""Calibration: pick one joint, jog it to its zero pose, lock it with Start.
 
-Start begins and then captures each step; Back cancels. Every prompt goes through
-`say`, so it can be printed, sent to the voice client, or spoken on the robot.
-Only joints with an encoder reading when calibration starts are walked through.
-The gripper, if present, homes itself first (stalls into each hard stop).
+Only the zero is captured; limits and home come from robot.JOINT_RANGES. The
+dashboard picks the joint (begin), Start locks it (press), Back cancels. While
+a joint is being calibrated its soft limits are off; the others stay on.
+Every prompt goes through `say`, so it can be printed, sent to the voice
+client, or spoken on the robot.
 """
 
 JOINT_NAMES = ['Base', 'Shoulder', 'Elbow', 'Wrist tilt', 'Wrist rotate']
+ZERO_POSE = ['straight', 'vertical', 'rest', 'straight', 'straight']
 
-# Left out of calibration even when their encoder reads. Wrist rotate (the
-# spinner) moves ~8x faster than the homing/limit speeds were tuned for.
-SKIP_JOINTS = {4}
+# A new zero this far from the saved one needs a second Start press
+REZERO_CONFIRM_DEG = 10.0
 
-# (calibration key, spoken name). zero_raw is the raw count at vertical; the
-# rest are degrees from vertical. min is the back end, max the forward end.
-STEPS = [
-    ('zero_raw',  'vertical'),
-    ('home',      'home'),
-    ('min_limit', 'min limit'),
-    ('max_limit', 'max limit'),
-]
-
-STARTED = "Calibration started"
-SAVED = "Calibration saved"
+SAVED = "Zero saved"
 CANCELLED = "Calibration cancelled"
+CONFIRM_REZERO = "That is far from the old zero. Press Start again to confirm"
 GRIPPER_HOMING = "Homing gripper"
 GRIPPER_HOMED = "Gripper homed"
 GRIPPER_FAILED = "Gripper homing failed. Gripper locked"
 
 
-def prompt(joint, step):
-    return f"{JOINT_NAMES[joint]} joint, {STEPS[step][1]}"
+def prompt(joint):
+    return f"{JOINT_NAMES[joint]}: move to {ZERO_POSE[joint]}, then press Start"
 
 
 # Everything calibration can say, so the voice can render it ahead of time
-PHRASES = [STARTED] + [prompt(j, s) for j in range(len(JOINT_NAMES)) for s in range(len(STEPS))] + [SAVED, CANCELLED, GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED]
+PHRASES = [prompt(j) for j in range(len(JOINT_NAMES))] + [
+    SAVED, CANCELLED, CONFIRM_REZERO, GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED]
 
 
 class Calibration:
 
     def __init__(self, arm, say=print):
         self.arm = arm
-        self.say = say
-        self.joints = None  # joints to calibrate; None when not calibrating
-        self.joint = 0      # index into self.joints
-        self.step = 0       # index into STEPS
-        self.captured = {}
+        self._say = say
+        self.joint = None             # joint being calibrated, or None
+        self.awaiting_confirm = False
+        self.message = ""             # the last thing said
 
     @property
     def active(self):
-        return self.joints is not None
+        return self.joint is not None
+
+    def say(self, text):
+        self.message = text
+        self._say(text)
+
+    def begin(self, joint):
+        """Start calibrating one joint. None if started, else why not."""
+        if self.active:
+            return "already calibrating"
+        self.arm.get_position()
+        if self.arm.encoders[joint] < 0:
+            return f"no encoder reading on {JOINT_NAMES[joint]}"
+        self.joint = joint
+        self.awaiting_confirm = False
+        self.arm.unlimited_joint = joint
+        self.say(prompt(joint))
+        return None
 
     def press(self):
-        """Start pressed: begin calibrating, or capture the current step and prompt the next.
-
-        Returns True when it blocked for gripper homing, so the caller can drop
-        button presses queued meanwhile (a stale Start would capture a step).
-        """
-        self.arm.get_position()
+        """Start pressed: lock the current reading as the joint's zero."""
         if not self.active:
-            return self._start()
-
-        j = self.joints[self.joint]
-        key = STEPS[self.step][0]
+            return
+        self.arm.get_position()
+        j = self.joint
         raw = self.arm.encoders[j]
         if raw < 0:
             print(f"CALIBRATE: lost encoder on joint {j}")
             self.cancel()
             return
-        cal = self.captured.setdefault(j, {})
-        cal[key] = raw if key == 'zero_raw' else round(self.arm.raw_to_deg(j, raw, cal['zero_raw']), 1)
-        print(f"CALIBRATE: joint {j} {key} = {cal[key]}")
-
-        self.step += 1
-        if self.step == len(STEPS):
-            if not min(cal['min_limit'], cal['max_limit']) < cal['home'] < max(cal['min_limit'], cal['max_limit']):
-                print(f"CALIBRATE: WARNING joint {j} home is not between its limits")
-            self.step = 0
-            self.joint += 1
-        if self.joint == len(self.joints):
-            self._save()
-        else:
-            self._prompt()
+        old = self.arm.calibration.get(j)
+        if old is not None and not self.awaiting_confirm:
+            moved = abs(self.arm.raw_to_deg(j, raw, old['zero_raw']))
+            if moved > REZERO_CONFIRM_DEG:
+                print(f"CALIBRATE: joint {j} new zero is {moved:.1f} deg from the old one")
+                self.awaiting_confirm = True
+                self.say(CONFIRM_REZERO)
+                return
+        self.arm.save_calibration({j: {'zero_raw': raw}})
+        print(f"CALIBRATE: joint {j} zero_raw = {raw}")
+        self._finish()
+        self.say(SAVED)
 
     def cancel(self):
         """Back pressed: abandon calibration without saving anything."""
-        self.joints = None
-        self.captured = {}
+        self._finish()
         self.say(CANCELLED)
 
-    def _start(self):
-        # The gripper finds its own limits; it goes first, before the joint prompts
-        if self.arm.gripper is not None:
-            self.say(GRIPPER_HOMING)
-            self.say(GRIPPER_HOMED if self.arm.home_gripper() else GRIPPER_FAILED)
-            homed = True
-        else:
-            homed = False
-        joints = [j for j, raw in enumerate(self.arm.encoders) if raw >= 0 and j not in SKIP_JOINTS]
-        if not joints:
-            print("CALIBRATE: no encoder readings, nothing to calibrate")
-            return homed
-        self.joints, self.joint, self.step, self.captured = joints, 0, 0, {}
-        self.say(STARTED)
-        self._prompt()
-        return homed
+    def home_gripper(self):
+        """Home the gripper (blocks for seconds). None if it ran, else why not."""
+        if self.active:
+            return "already calibrating"
+        if self.arm.gripper is None:
+            return "no gripper connected"
+        self.say(GRIPPER_HOMING)
+        self.say(GRIPPER_HOMED if self.arm.home_gripper() else GRIPPER_FAILED)
+        return None
 
-    def _prompt(self):
-        self.say(prompt(self.joints[self.joint], self.step))
-
-    def _save(self):
-        self.arm.save_calibration(self.captured)
-        print(f"CALIBRATE: saved {self.captured}")
-        self.joints = None
-        self.captured = {}
-        self.say(SAVED)
+    def _finish(self):
+        self.joint = None
+        self.awaiting_confirm = False
+        self.arm.unlimited_joint = None

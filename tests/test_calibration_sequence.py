@@ -1,14 +1,9 @@
 import pytest
 
 from core import robot
-from core.calibration import (Calibration, CANCELLED, SAVED, STARTED,
-                         GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED)
+from core.calibration import (Calibration, CANCELLED, CONFIRM_REZERO, SAVED,
+                              GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED, prompt)
 from test_calibration import make_arm
-
-
-def raw_at(deg, zero_raw=919):
-    """Shoulder raw count for an angle (raw falls as the arm goes forward)."""
-    return round(zero_raw - deg * 4096 / 360)
 
 
 @pytest.fixture
@@ -19,81 +14,114 @@ def arm(tmp_path, monkeypatch):
     return arm
 
 
-def run(cal, arm, readings):
-    """Press Start once to begin, then once per {joint: raw} reading."""
-    cal.press()
-    for reading in readings:
-        for j, raw in reading.items():
-            arm.encoders[j] = raw
-        cal.press()
+def calibrated(arm, joint, zero_raw):
+    arm.save_calibration({joint: {'zero_raw': zero_raw}})
 
 
-def test_cancel_saves_nothing(arm):
+def test_begin_then_press_saves_only_that_joint(arm):
+    calibrated(arm, 2, 1500)
     said = []
     cal = Calibration(arm, say=said.append)
-    run(cal, arm, [{1: 919}, {1: raw_at(-25)}])
-    cal.cancel()
-    assert said[-1] == CANCELLED
-    assert not cal.active
-    assert arm.load_calibration() == {}
+    assert cal.begin(1) is None
+    assert cal.active and cal.joint == 1 and arm.unlimited_joint == 1
+    arm.encoders[1] = 930
+    cal.press()
+    assert said == [prompt(1), SAVED]
+    assert not cal.active and arm.unlimited_joint is None
+    saved = arm.load_calibration()
+    assert saved[1]['zero_raw'] == 930
+    assert saved[2]['zero_raw'] == 1500
+
+
+def test_begin_refuses_joint_without_encoder(arm):
+    cal = Calibration(arm, say=lambda s: None)
+    assert "no encoder reading" in cal.begin(3)
+    assert not cal.active and arm.unlimited_joint is None
+
+
+def test_begin_refuses_while_active(arm):
+    cal = Calibration(arm, say=lambda s: None)
+    cal.begin(1)
+    assert cal.begin(2) == "already calibrating"
+    assert cal.joint == 1
+
+
+def test_small_rezero_saves_on_first_press(arm):
+    calibrated(arm, 1, 943)
+    said = []
+    cal = Calibration(arm, say=said.append)
+    cal.begin(1)
+    arm.encoders[1] = 943 + 50   # ~4.4 deg
+    cal.press()
+    assert said[-1] == SAVED
+    assert arm.load_calibration()[1]['zero_raw'] == 993
+
+
+def test_large_rezero_needs_second_press(arm):
+    calibrated(arm, 1, 943)
+    said = []
+    cal = Calibration(arm, say=said.append)
+    cal.begin(1)
+    arm.encoders[1] = 943 + 200  # ~17.6 deg
+    cal.press()
+    assert said[-1] == CONFIRM_REZERO and cal.awaiting_confirm and cal.active
+    assert arm.load_calibration()[1]['zero_raw'] == 943
+    cal.press()
+    assert said[-1] == SAVED and not cal.awaiting_confirm
+    assert arm.load_calibration()[1]['zero_raw'] == 1143
 
 
 def test_lost_reading_cancels(arm):
     said = []
     cal = Calibration(arm, say=said.append)
-    run(cal, arm, [{1: 919}, {1: -1}])
+    cal.begin(1)
+    arm.encoders[1] = -1
+    cal.press()
     assert said[-1] == CANCELLED
-    assert not cal.active
+    assert not cal.active and arm.unlimited_joint is None
+    assert arm.load_calibration() == {}
 
 
-def test_no_encoders_does_not_start(arm):
-    arm.encoders = [-1] * 5
+def test_cancel_saves_nothing(arm):
+    said = []
+    cal = Calibration(arm, say=said.append)
+    cal.begin(1)
+    cal.cancel()
+    assert said[-1] == CANCELLED and cal.message == CANCELLED
+    assert not cal.active and arm.unlimited_joint is None
+    assert arm.load_calibration() == {}
+
+
+def test_press_when_idle_does_nothing(arm):
     said = []
     cal = Calibration(arm, say=said.append)
     cal.press()
     assert said == [] and not cal.active
+    assert arm.load_calibration() == {}
 
 
-def test_start_homes_the_gripper_before_the_joints(arm):
+def test_home_gripper_says_result(arm):
     arm.gripper = object()
     arm.home_gripper = lambda: True
     said = []
-    Calibration(arm, say=said.append).press()
-    assert said[:4] == [GRIPPER_HOMING, GRIPPER_HOMED, STARTED, "Shoulder joint, vertical"]
+    assert Calibration(arm, say=said.append).home_gripper() is None
+    assert said == [GRIPPER_HOMING, GRIPPER_HOMED]
 
-
-def test_failed_gripper_homing_is_said_and_joints_continue(arm):
-    arm.gripper = object()
     arm.home_gripper = lambda: False
-    said = []
-    cal = Calibration(arm, say=said.append)
-    cal.press()
-    assert GRIPPER_FAILED in said and cal.active
+    said.clear()
+    Calibration(arm, say=said.append).home_gripper()
+    assert said == [GRIPPER_HOMING, GRIPPER_FAILED]
 
 
-def test_gripper_homes_even_with_no_joint_encoders(arm):
-    arm.encoders = [-1] * 5
+def test_home_gripper_refused_while_calibrating(arm):
+    arm.gripper = object()
     calls = []
-    arm.gripper = object()
     arm.home_gripper = lambda: calls.append(1) or True
-    Calibration(arm, say=lambda s: None).press()
-    assert calls == [1]
-
-
-def test_without_a_gripper_calibration_says_nothing_new(arm):
-    said = []
-    Calibration(arm, say=said.append).press()
-    assert said == [STARTED, "Shoulder joint, vertical"]
-
-
-def test_press_reports_when_gripper_homing_blocked(arm):
-    # main.py flushes button presses queued during the multi-second homing
-    arm.gripper = object()
-    arm.home_gripper = lambda: True
     cal = Calibration(arm, say=lambda s: None)
-    assert cal.press() is True   # started: homing ran
-    assert not cal.press()       # capture step: no homing
+    cal.begin(1)
+    assert cal.home_gripper() == "already calibrating"
+    assert calls == []
 
 
-def test_press_without_a_gripper_reports_no_blocking(arm):
-    assert not Calibration(arm, say=lambda s: None).press()
+def test_home_gripper_without_gripper_is_an_error(arm):
+    assert Calibration(arm, say=lambda s: None).home_gripper() == "no gripper connected"
