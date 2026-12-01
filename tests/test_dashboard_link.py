@@ -1,0 +1,102 @@
+import json
+import math
+import time
+
+import pytest
+import zmq
+
+from core import robot
+from core.calibration import Calibration
+from core.dashboard_link import DashboardLink, handle, state
+from test_calibration import make_arm
+
+
+class FakeGripper:
+    limits = (100, 900)
+
+
+@pytest.fixture
+def arm(tmp_path, monkeypatch):
+    monkeypatch.setattr(robot, 'CALIBRATION_FILE', str(tmp_path / 'cal.json'))
+    arm = make_arm([-1, 943, 3875, -1, -1], {1: robot._derive(1, 943)})
+    arm.get_position = lambda: None
+    arm.position = [0, 0, 0, 0, 0, 512]
+    return arm
+
+
+def test_state_reports_angles_zeros_and_limits(arm):
+    s = state(arm, Calibration(arm, say=lambda t: None))
+    json.dumps(s)  # serializable, no NaN
+    assert s['joint_pos'][0] is None and s['joint_pos'][1] == pytest.approx(0)
+    assert s['zeros'] == [None, 943, None, None, None]
+    assert s['limits'][1] == {'min': -52.3, 'max': 102.7, 'home': -22.9}
+    assert s['limits'][2] is None
+    assert s['encoders_ok'] == [False, True, True, False, False]
+    assert s['calibrating'] is None and s['awaiting_confirm'] is False
+    assert s['gripper'] is None
+
+
+def test_state_while_calibrating_with_gripper(arm):
+    arm.gripper = FakeGripper()
+    cal = Calibration(arm, say=lambda t: None)
+    cal.begin(2)
+    s = state(arm, cal)
+    assert s['calibrating'] == 2
+    assert s['message'] == cal.message
+    assert s['gripper'] == {'position': 512, 'homed': True}
+
+
+def test_handle_calibrate_and_cancel(arm):
+    cal = Calibration(arm, say=lambda t: None)
+    assert handle({'cmd': 'calibrate', 'joint': 1}, cal) == {'ok': True}
+    assert cal.joint == 1
+    assert handle({'cmd': 'calibrate', 'joint': 2}, cal) == {'ok': False, 'error': 'already calibrating'}
+    assert handle({'cmd': 'cancel'}, cal) == {'ok': True}
+    assert not cal.active
+
+
+def test_handle_passes_calibration_errors_through(arm):
+    cal = Calibration(arm, say=lambda t: None)
+    reply = handle({'cmd': 'calibrate', 'joint': 3}, cal)
+    assert reply['ok'] is False and 'no encoder reading' in reply['error']
+    assert handle({'cmd': 'home_gripper'}, cal) == {'ok': False, 'error': 'no gripper connected'}
+
+
+def test_handle_rejects_bad_commands(arm):
+    cal = Calibration(arm, say=lambda t: None)
+    assert handle({'cmd': 'dance'}, cal)['ok'] is False
+    assert handle({'cmd': 'calibrate', 'joint': 7}, cal)['ok'] is False
+    assert handle({'cmd': 'calibrate'}, cal)['ok'] is False
+
+
+def test_link_round_trip():
+    link = DashboardLink(state_port=0, command_port=0)
+    ctx = zmq.Context.instance()
+    sub = ctx.socket(zmq.SUB)
+    sub.setsockopt_string(zmq.SUBSCRIBE, '')
+    sub.connect(link.state_addr)
+    req = ctx.socket(zmq.REQ)
+    req.connect(link.command_addr)
+    try:
+        assert link.poll(lambda cmd: {'ok': True}) is False  # nothing pending
+        req.send_json({'cmd': 'home_gripper'})
+        deadline = time.monotonic() + 2
+        ran = False
+        while not ran and time.monotonic() < deadline:
+            ran = link.poll(lambda cmd: {'ok': True, 'echo': cmd['cmd']})
+            time.sleep(0.01)
+        assert ran is True
+        assert req.recv_json() == {'ok': True, 'echo': 'home_gripper'}
+
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            link.publish({'hello': 1})
+            if sub.poll(50):
+                assert sub.recv_json() == {'hello': 1}
+                break
+        else:
+            pytest.fail("no state received")
+    finally:
+        sub.close(0)
+        req.close(0)
+        link.close()

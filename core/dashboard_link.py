@@ -1,0 +1,102 @@
+"""main.py's side of the dashboard: publish state, take a few commands.
+
+State goes out as JSON on a PUB socket (5557); commands come in on a REP
+socket (5558), polled without blocking once per control loop. The dashboard
+is a separate process (dashboard/app.py), so a fault there can't stall the arm.
+"""
+import math
+
+import zmq
+
+from core.calibration import JOINT_NAMES
+
+STATE_PORT = 5557
+COMMAND_PORT = 5558
+
+
+def state(arm, calibration):
+    """Everything the dashboard shows, JSON-serializable (None where unknown)."""
+    pos = arm.joint_pos()
+    cal = arm.calibration
+    gripper = None
+    if arm.gripper is not None:
+        gripper = {'position': int(arm.position[5]), 'homed': arm.gripper.limits is not None}
+    return {
+        'joint_pos': [None if math.isnan(p) else round(p, 1) for p in pos],
+        'zeros': [cal[j]['zero_raw'] if j in cal else None for j in range(len(JOINT_NAMES))],
+        'limits': [{'min': cal[j]['min_limit'], 'max': cal[j]['max_limit'], 'home': cal[j]['home']}
+                   if j in cal else None for j in range(len(JOINT_NAMES))],
+        'encoders_ok': [raw >= 0 for raw in arm.encoders],
+        'calibrating': calibration.joint,
+        'awaiting_confirm': calibration.awaiting_confirm,
+        'message': calibration.message,
+        'gripper': gripper,
+    }
+
+
+def handle(cmd, calibration):
+    """Run one dashboard command; {'ok': True} or {'ok': False, 'error': ...}."""
+    name = cmd.get('cmd')
+    if name == 'calibrate':
+        joint = cmd.get('joint')
+        if not isinstance(joint, int) or not 0 <= joint < len(JOINT_NAMES):
+            return {'ok': False, 'error': f"bad joint: {joint!r}"}
+        error = calibration.begin(joint)
+    elif name == 'home_gripper':
+        error = calibration.home_gripper()
+    elif name == 'cancel':
+        calibration.cancel()
+        error = None
+    else:
+        return {'ok': False, 'error': f"unknown command: {name!r}"}
+    return {'ok': True} if error is None else {'ok': False, 'error': error}
+
+
+class DashboardLink:
+
+    def __init__(self, state_port=STATE_PORT, command_port=COMMAND_PORT):
+        """Port 0 binds a random free port (for tests); see state_addr/command_addr."""
+        ctx = zmq.Context.instance()
+        self.pub = ctx.socket(zmq.PUB)
+        self.pub.setsockopt(zmq.SNDHWM, 10)
+        self.rep = ctx.socket(zmq.REP)
+        self.state_addr = self._bind(self.pub, state_port)
+        self.command_addr = self._bind(self.rep, command_port)
+
+    @staticmethod
+    def _bind(socket, port):
+        if port == 0:
+            port = socket.bind_to_random_port('tcp://127.0.0.1')
+            return f"tcp://127.0.0.1:{port}"
+        socket.bind(f"tcp://*:{port}")
+        return f"tcp://127.0.0.1:{port}"
+
+    def publish(self, d):
+        try:
+            self.pub.send_json(d, zmq.NOBLOCK)
+        except zmq.Again:
+            pass  # no room: drop this update, the next one replaces it
+
+    def poll(self, handler):
+        """Answer at most one pending command. True if it was a gripper homing."""
+        try:
+            cmd = self.rep.recv_json(zmq.NOBLOCK)
+        except zmq.Again:
+            return False
+        except ValueError:
+            self.rep.send_json({'ok': False, 'error': 'bad request'})
+            return False
+        if not isinstance(cmd, dict):
+            self.rep.send_json({'ok': False, 'error': 'bad request'})
+            return False
+        try:
+            reply = handler(cmd)
+        except Exception as e:  # a REP socket must always answer, or it jams
+            print(f"DASHBOARD: {cmd} failed: {e!r}")
+            reply = {'ok': False, 'error': str(e)}
+        self.rep.send_json(reply)
+        return cmd.get('cmd') == 'home_gripper'
+
+    def close(self):
+        self.pub.close(0)
+        self.rep.close(0)

@@ -2,6 +2,7 @@ import numpy as np
 
 from core import controller
 from core.calibration import Calibration
+from core.dashboard_link import DashboardLink, handle, state
 from core.robot import Arm
 from voice.link import VoicePublisher
 
@@ -22,10 +23,13 @@ COMMAND_RATE_HZ = 50  # Send commands at 50Hz max
 command_interval = 1.0 / COMMAND_RATE_HZ
 
 # Logitech Dual Action, confirmed 2026-10-19
-START_BUTTON = 9  # calibrate: per joint, vertical, home, min limit, max limit
+START_BUTTON = 9  # lock the zero of the joint picked on the dashboard
 BACK_BUTTON = 8   # go home; cancels calibration in progress
 
 calibration = Calibration(robot, say=VoicePublisher().say)
+dashboard = DashboardLink()
+STATE_EVERY = COMMAND_RATE_HZ // 5  # publish state at 5 Hz
+loop_count = 0
 
 homing = False
 
@@ -44,10 +48,7 @@ while True:
             print(f"button {event.button} pressed")
             if event.button == START_BUTTON:
                 homing = False
-                if calibration.press():
-                    # Gripper homing blocked for seconds; presses made while
-                    # waiting are stale and would capture calibration steps
-                    pygame.event.clear(pygame.JOYBUTTONDOWN)
+                calibration.press()
             elif event.button == BACK_BUTTON:
                 if calibration.active:
                     calibration.cancel()
@@ -55,7 +56,16 @@ while True:
                     homing = True
                     print("HOME: going home")
 
-    robot.enforce_limits = not calibration.active
+    if dashboard.poll(lambda cmd: handle(cmd, calibration)):
+        # Gripper homing blocked for seconds; presses made while waiting are
+        # stale (a stale Start would lock a zero)
+        pygame.event.clear(pygame.JOYBUTTONDOWN)
+    if calibration.active and homing:
+        homing = False  # calibrating a joint from the dashboard stops homing
+        print("HOME: cancelled by calibration")
+    loop_count += 1
+    if loop_count % STATE_EVERY == 0:
+        dashboard.publish(state(robot, calibration))
 
     action = controller.get_action()
 
