@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import gripper
+from core import gripper
 
 
 @pytest.fixture(autouse=True)
@@ -21,7 +21,7 @@ def _reply(params=b''):
     return b'\xff\xff' + body + bytes([~sum(body) & 0xFF])
 
 
-class FakeServo:
+class MockServo:
     """Answers STS packets like the XR3230. Records WRITEs as (addr, value)."""
 
     def __init__(self, position):
@@ -58,9 +58,9 @@ def test_packet_checksum():
 
 
 def test_init_holds_current_position_then_enables_torque():
-    fake = FakeServo(position=250)
-    gripper.Gripper(fake)
-    writes = fake.writes
+    mock = MockServo(position=250)
+    gripper.Gripper(mock)
+    writes = mock.writes
     assert (48, 300) in writes
     assert (42, 250) in writes
     assert writes[-1] == (40, 1)
@@ -68,39 +68,39 @@ def test_init_holds_current_position_then_enables_torque():
 
 
 def test_step_moves_toward_closed_and_back():
-    fake = FakeServo(position=250)
-    g = gripper.Gripper(fake)
-    fake.writes.clear()
+    mock = MockServo(position=250)
+    g = gripper.Gripper(mock)
+    mock.writes.clear()
     g.step(1)
     g.step(-1)
-    assert fake.writes == [(42, 260), (42, 250)]
+    assert mock.writes == [(42, 260), (42, 250)]
 
 
 def test_step_zero_writes_nothing():
-    fake = FakeServo(position=250)
-    g = gripper.Gripper(fake)
-    fake.writes.clear()
+    mock = MockServo(position=250)
+    g = gripper.Gripper(mock)
+    mock.writes.clear()
     g.step(0)
-    assert fake.writes == []
+    assert mock.writes == []
 
 
 def test_step_clamps_and_stops_writing_at_limit():
     gripper.save_limits(gripper.LIMITS_FILE, 0, 255)
-    fake = FakeServo(position=250)
-    g = gripper.Gripper(fake)
-    fake.writes.clear()
+    mock = MockServo(position=250)
+    g = gripper.Gripper(mock)
+    mock.writes.clear()
     g.step(1)
     g.step(1)
-    assert fake.writes == [(42, 255)]
+    assert mock.writes == [(42, 255)]
 
 
 
 def test_silent_servo_keeps_last_position_and_does_not_raise():
-    fake = FakeServo(position=250)
-    g = gripper.Gripper(fake)
-    fake.position = 300
+    mock = MockServo(position=250)
+    g = gripper.Gripper(mock)
+    mock.position = 300
     assert g.position() == 300
-    fake.silent = True
+    mock.silent = True
     assert g.position() == 300
     g.step(1)  # must not raise
 
@@ -118,7 +118,7 @@ def test_connect_returns_none_without_a_port(monkeypatch):
     assert gripper.Gripper.connect(exclude=None) is None
 
 
-class UnpluggedServo(FakeServo):
+class UnpluggedServo(MockServo):
     """The USB board vanished: pyserial raises instead of timing out."""
 
     def __init__(self, position):
@@ -132,67 +132,67 @@ class UnpluggedServo(FakeServo):
 
 
 def test_unplugged_board_keeps_last_position_and_does_not_raise():
-    fake = UnpluggedServo(position=250)
-    g = gripper.Gripper(fake)
-    fake.unplugged = True
+    mock = UnpluggedServo(position=250)
+    g = gripper.Gripper(mock)
+    mock.unplugged = True
     assert g.position() == 250
     g.step(1)  # must not raise
 
 
 def test_goal_cannot_run_far_past_a_stalled_servo():
-    fake = FakeServo(position=250)  # closed on something: position stays put
-    g = gripper.Gripper(fake)
+    mock = MockServo(position=250)  # closed on something: position stays put
+    g = gripper.Gripper(mock)
     for _ in range(30):
         g.position()
         g.step(1)
     assert g.goal <= 250 + gripper.MAX_LEAD_TICKS
-    fake.writes.clear()
+    mock.writes.clear()
     g.step(-1)  # opening responds on the first step, not after unwinding
-    assert fake.writes == [(42, 250 + gripper.MAX_LEAD_TICKS - gripper.TICKS_PER_STEP)]
+    assert mock.writes == [(42, 250 + gripper.MAX_LEAD_TICKS - gripper.TICKS_PER_STEP)]
 
 
 def test_reconnect_reapplies_torque_cap_and_holds_where_it_is():
-    fake = FakeServo(position=250)
-    g = gripper.Gripper(fake)
-    fake.silent = True
+    mock = MockServo(position=250)
+    g = gripper.Gripper(mock)
+    mock.silent = True
     g.position()
     for _ in range(5):
         g.step(1)  # unanswered; must not walk the goal while lost
-    fake.silent = False
-    fake.position = 400  # servo reset and sagged while we couldn't see it
-    fake.writes.clear()
+    mock.silent = False
+    mock.position = 400  # servo reset and sagged while we couldn't see it
+    mock.writes.clear()
     assert g.position() == 400
-    assert (48, 300) in fake.writes
-    assert (42, 400) in fake.writes
-    assert fake.writes[-1] == (40, 1)
+    assert (48, 300) in mock.writes
+    assert (42, 400) in mock.writes
+    assert mock.writes[-1] == (40, 1)
     assert g.goal == 400
 
 
 def test_step_never_moves_the_goal_against_the_button():
-    fake = FakeServo(position=250)
-    g = gripper.Gripper(fake)
-    fake.position = 600  # pushed toward closed, far past its goal
+    mock = MockServo(position=250)
+    g = gripper.Gripper(mock)
+    mock.position = 600  # pushed toward closed, far past its goal
     g.position()
-    fake.writes.clear()
+    mock.writes.clear()
     g.step(-1)  # open: the goal may hold or open further, never close
-    assert all(v <= 250 for addr, v in fake.writes if addr == 42)
+    assert all(v <= 250 for addr, v in mock.writes if addr == 42)
     assert g.goal <= 250
 
 
 def test_position_mode_setup_selects_position_mode_with_torque_off():
-    fake = FakeServo(position=250)
-    gripper.Gripper(fake)
-    assert fake.writes.index((40, 0)) < fake.writes.index((33, 0)) < fake.writes.index((40, 1))
+    mock = MockServo(position=250)
+    gripper.Gripper(mock)
+    assert mock.writes.index((40, 0)) < mock.writes.index((33, 0)) < mock.writes.index((40, 1))
 
 
 def test_without_limits_the_gripper_is_locked(tmp_path):
-    fake = FakeServo(position=250)
-    g = gripper.Gripper(fake, limits_file=str(tmp_path / 'none.json'))
+    mock = MockServo(position=250)
+    g = gripper.Gripper(mock, limits_file=str(tmp_path / 'none.json'))
     assert g.limits is None
-    fake.writes.clear()
+    mock.writes.clear()
     g.step(1)
     g.step(-1)
-    assert fake.writes == []
+    assert mock.writes == []
 
 
 def test_limits_round_trip(tmp_path):

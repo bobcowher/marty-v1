@@ -7,7 +7,7 @@
 #                                    (run ./deploy.sh firmware to go back)
 #
 # Flashing resets the Mega and drops the arm, so it is refused unless
-# check_home.py sees every calibrated joint at home. Add --force to skip
+# tools/check_home.py sees every calibrated joint at home. Add --force to skip
 # the check (e.g. going back from a test sketch, which sends no STATE).
 set -e
 
@@ -43,7 +43,7 @@ if [ -n "$SKETCH" ]; then
     ssh "$HOST" "systemctl --user stop marty"
     if [ -n "$FORCE" ]; then
         echo "--force: skipping the home check."
-    elif ! ssh "$HOST" "cd ~/marty-v1 && ~/miniconda3/envs/marty-v1/bin/python check_home.py"; then
+    elif ! ssh "$HOST" "cd ~/marty-v1 && ~/miniconda3/envs/marty-v1/bin/python -m tools.check_home"; then
         ssh "$HOST" "systemctl --user start marty"
         echo "Not flashed. marty service restarted."
         exit 1

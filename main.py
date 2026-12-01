@@ -1,11 +1,11 @@
 import numpy as np
 
-import controller
-from calibration import Calibration
-from robot import Arm
-from voice_link import VoicePublisher
+from core import controller
+from core.calibration import Calibration
+from core.robot import Arm
+from core.voice_link import VoicePublisher
 
-from controller import Controller
+from core.controller import Controller
 import pygame
 import time
 

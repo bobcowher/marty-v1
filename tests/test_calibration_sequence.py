@@ -1,7 +1,7 @@
 import pytest
 
-import robot
-from calibration import (Calibration, CANCELLED, SAVED, STARTED,
+from core import robot
+from core.calibration import (Calibration, CANCELLED, SAVED, STARTED,
                          GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED)
 from test_calibration import make_arm
 

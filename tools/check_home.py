@@ -12,7 +12,7 @@ import time
 
 import serial
 
-from robot import Arm
+from core.robot import Arm
 
 FLASH_TOLERANCE_DEG = 2.0  # homing stops within 1 deg; leave room for encoder jitter
 READ_TIMEOUT_S = 2.0       # STATE arrives every 100 ms

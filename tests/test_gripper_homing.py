@@ -1,6 +1,6 @@
 import pytest
 
-import gripper
+from core import gripper
 
 
 def _reply(params=b''):

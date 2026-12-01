@@ -1,7 +1,7 @@
 """Move one joint a short way and back, comparing encoder change to step count.
 
 Stop the marty service first (it holds the serial port):
-    systemctl --user stop marty && python encoder_check.py [joint]; systemctl --user start marty
+    systemctl --user stop marty && python -m tools.encoder_check [joint]; systemctl --user start marty
 
 joint: 1 shoulder (default), 2 elbow, 3 wrist tilt, 4 wrist rotate
 seconds: how long each move runs (default 1.5)
@@ -9,7 +9,7 @@ seconds: how long each move runs (default 1.5)
 import sys
 import time
 
-from robot import Arm
+from core.robot import Arm
 
 JOINT = int(sys.argv[1]) if len(sys.argv) > 1 else 1
 STEPS_PER_JOINT_REV = {

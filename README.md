@@ -67,13 +67,18 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
 ## Architecture
 
 - `firmware/firmware.ino` — Arduino: non-blocking velocity control via `micros()` timing, servo via `Servo.h`
-- `robot.py` — `Arm` class: serial interface, sends `MOVE` commands, tracks position
-- `controller.py` — 8BitDo joystick mapping with deadzone and scaling
 - `main.py` — 50Hz control loop; Start/Back buttons for calibration and go-home
-- `robot_server.py` / `robot_env.py` — ZMQ backend and gym env for RL
-- `calibration.py` — per-joint calibration sequence and its spoken prompts
-- `voice/`, `voice_link.py` — robot voice, and the ZMQ bridge that speaks it on another machine
-- `encoder_check.py` — moves the shoulder ~9° and back, compares encoder change to step count
+- `core/` — runs on the robot
+  - `robot.py` — `Arm` class: serial interface, sends `MOVE` commands, tracks position
+  - `gripper.py` — bus-servo gripper driver and homing
+  - `controller.py` — 8BitDo joystick mapping with deadzone and scaling
+  - `calibration.py` — per-joint calibration sequence and its spoken prompts
+  - `voice/`, `voice_link.py` — robot voice, and the ZMQ bridge that speaks it on another machine
+- `server/` — `robot_server.py` / `robot_env.py`: ZMQ backend and gym env for RL
+- `tools/` — run by hand from the repo root, e.g. `python -m tools.encoder_check`
+  - `check_home.py` — `deploy.sh` runs it to refuse a flash unless the arm is at home
+  - `encoder_check.py` — moves the shoulder ~9° and back, compares encoder change to step count
+- `docs/` — `hardwarespec.md` (VREF and wiring reference) and old `lsusb` snapshots
 - `firmware/i2c_scan/` — bring-up sketch: scans the mux and prints raw AS5600 readings
 - `build.sh` — compile and upload via arduino-cli
 
@@ -137,7 +142,7 @@ You'll need marty powered up with the gamepad connected, and this desktop (the o
 2. **Start the voice on the desktop.** Run this and leave it running:
    ```bash
    conda activate marty-v1
-   python voice_link.py          # prints "Listening to tcp://marty.local:5556"
+   python -m core.voice_link     # prints "Listening to tcp://marty.local:5556"
    ```
 3. **Press Start.** Marty says "Calibration started", then "Shoulder joint, vertical".
 4. **For each prompt, jog the joint there with the sticks, then press Start.** Each joint gets four positions:
@@ -188,14 +193,14 @@ As of 2026-10-27: shoulder home −21.4°, limits −52.5° / +96.8°; elbow hom
 
 ### Voice
 
-`voice/` speaks text in a small-robot voice: Piper TTS, then a filter in `voice/effects.py` (pitch up, warble, ring-mod buzz, bit-crush grit, small-speaker band-pass). Phrases are cached as WAVs in `~/.cache/marty-voice` and played with `aplay`. It knows nothing about the arm, so it can move onto the robot once it has a speaker.
+`core/voice/` speaks text in a small-robot voice: Piper TTS, then a filter in `core/voice/effects.py` (pitch up, warble, ring-mod buzz, bit-crush grit, small-speaker band-pass). Phrases are cached as WAVs in `~/.cache/marty-voice` and played with `aplay`. It knows nothing about the arm, so it can move onto the robot once it has a speaker.
 
 Until then, `main.py` publishes each prompt over ZMQ (PUB, port 5556) and a client on another machine speaks it:
 
 ```bash
 pip install piper-tts pyzmq
 python -m piper.download_voices en_US-lessac-medium --data-dir ~/.local/share/piper-voices
-python voice_link.py              # connects to marty.local:5556
+python -m core.voice_link          # connects to marty.local:5556
 ```
 
 Publishing never blocks; prompts are dropped if no client is listening. `voice_link.py` goes away once the robot has its own speaker.

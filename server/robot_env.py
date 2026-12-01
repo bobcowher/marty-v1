@@ -8,7 +8,7 @@ from gymnasium import spaces
 
 class RobotArmEnv(gym.Env):
     """
-    Gym environment that communicates with robot_server.py over ZMQ.
+    Gym environment that communicates with server/robot_server.py over ZMQ.
 
     action_space:       Box(-1, 1, shape=(3,))  — [base, shoulder, elbow]
     observation_space:  Box(-inf, inf, shape=(2,)) — [x_steps, y_steps]

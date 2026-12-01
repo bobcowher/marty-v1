@@ -30,7 +30,7 @@ MAX_LEAD_TICKS = 200
 CLOSE_SIGN = -1
 
 # Homed limits, {"open": ticks, "closed": ticks}. Missing = locked.
-LIMITS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gripper.json')
+LIMITS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'gripper.json')
 LOCKED = "Gripper locked: no homed limits - press Start to home it"
 
 # Homing: stall gently into each hard stop in wheel mode (2026-11-29)
