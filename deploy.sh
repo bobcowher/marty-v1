@@ -1,5 +1,6 @@
 #!/bin/bash
-# Push the current branch and pull it on marty, then (re)install and restart the service.
+# Push the current branch and pull it on marty, then (re)install and restart the
+# services (marty: main.py; marty-dashboard: the web page on port 8080).
 #
 #   ./deploy.sh                      code only
 #   ./deploy.sh firmware             also flash the main firmware, then restart the service
@@ -22,7 +23,7 @@ for arg in "$@"; do
     esac
 done
 
-if [ -n "$(git status --porcelain -- '*.py' '*.ino' marty.service build.sh)" ]; then
+if [ -n "$(git status --porcelain -- '*.py' '*.ino' '*.html' '*.service' build.sh)" ]; then
     echo "WARNING: uncommitted Python/firmware/service changes won't be deployed."
 fi
 
@@ -33,9 +34,10 @@ ssh "$HOST" "cd ~/marty-v1 \
     && git checkout -q $BRANCH \
     && git pull -q --ff-only origin $BRANCH \
     && mkdir -p ~/.config/systemd/user \
-    && cp marty.service ~/.config/systemd/user/ \
+    && cp marty.service marty-dashboard.service ~/.config/systemd/user/ \
     && systemctl --user daemon-reload \
-    && systemctl --user enable -q marty \
+    && systemctl --user enable -q marty marty-dashboard \
+    && systemctl --user restart marty-dashboard \
     && git log --oneline -1"
 
 if [ -n "$SKETCH" ]; then

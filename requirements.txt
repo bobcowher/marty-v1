@@ -2,3 +2,4 @@ pyserial
 numpy
 pygame
 pyzmq
+flask

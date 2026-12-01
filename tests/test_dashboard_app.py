@@ -1,0 +1,85 @@
+import threading
+import time
+
+import pytest
+import zmq
+
+from dashboard.app import create_app
+
+
+@pytest.fixture
+def peer():
+    """A stand-in for main.py: PUB of state and a REP that answers ok."""
+    ctx = zmq.Context.instance()
+    pub = ctx.socket(zmq.PUB)
+    pub_port = pub.bind_to_random_port('tcp://127.0.0.1')
+    rep = ctx.socket(zmq.REP)
+    rep_port = rep.bind_to_random_port('tcp://127.0.0.1')
+    received = []
+    stop = threading.Event()
+
+    def serve():
+        while not stop.is_set():
+            if rep.poll(20):
+                received.append(rep.recv_json())
+                rep.send_json({'ok': True})
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    yield pub, f"tcp://127.0.0.1:{pub_port}", f"tcp://127.0.0.1:{rep_port}", received
+    stop.set()
+    t.join()
+    pub.close(0)
+    rep.close(0)
+
+
+def wait_for_state(client, pub, payload):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        pub.send_json(payload)
+        r = client.get('/api/state')
+        if r.status_code == 200:
+            return r
+        time.sleep(0.05)
+    pytest.fail("state never arrived")
+
+
+def test_state_is_503_before_main_py_publishes(peer):
+    _, sub_addr, req_addr, _ = peer
+    client = create_app(sub_addr, req_addr).test_client()
+    r = client.get('/api/state')
+    assert r.status_code == 503
+    assert r.get_json() == {'error': 'no state from main.py'}
+
+
+def test_state_returns_latest_published(peer):
+    pub, sub_addr, req_addr, _ = peer
+    client = create_app(sub_addr, req_addr).test_client()
+    r = wait_for_state(client, pub, {'calibrating': None, 'message': 'hi'})
+    assert r.get_json()['message'] == 'hi'
+
+
+def test_calibrate_forwards_to_main_py(peer):
+    _, sub_addr, req_addr, received = peer
+    client = create_app(sub_addr, req_addr).test_client()
+    r = client.post('/api/calibrate/2')
+    assert r.status_code == 200 and r.get_json() == {'ok': True}
+    assert received == [{'cmd': 'calibrate', 'joint': 2}]
+    client.post('/api/cancel')
+    client.post('/api/home_gripper')
+    assert received[1:] == [{'cmd': 'cancel'}, {'cmd': 'home_gripper'}]
+
+
+def test_command_times_out_when_main_py_is_down():
+    client = create_app('tcp://127.0.0.1:1', 'tcp://127.0.0.1:1', req_timeout_ms=100).test_client()
+    r = client.post('/api/cancel')
+    assert r.status_code == 504
+    assert r.get_json() == {'ok': False, 'error': 'main.py not responding'}
+    # The REQ socket was replaced, so the next command times out too instead of raising
+    assert client.post('/api/cancel').status_code == 504
+
+
+def test_page_is_served(peer):
+    _, sub_addr, req_addr, _ = peer
+    r = create_app(sub_addr, req_addr).test_client().get('/')
+    assert r.status_code == 200 and b'Calibrate' in r.data
