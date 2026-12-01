@@ -10,6 +10,7 @@ swapping pads changes nothing here.
     Start / Back   handled in main.py
 """
 import numpy as np
+from pygame_controllers import BUTTONS
 
 
 def action_from(state):
@@ -44,6 +45,18 @@ def action_from(state):
     else:
         action[2] = 0
     return action
+
+
+def presses(pad, state):
+    """Buttons pressed since last time, in BUTTONS order.
+
+    While the pad isn't live (unplugged, or sticks not yet centered) presses
+    are dropped, not saved: a Back pressed then must not start homing later.
+    """
+    if not state.connected or not state.ready:
+        pad.clear_presses()
+        return []
+    return [name for name in BUTTONS if pad.pressed(name)]
 
 
 def on_disconnect(robot, calibration):

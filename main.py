@@ -1,9 +1,9 @@
 import time
 
-from pygame_controllers import BUTTONS, Pad
+from pygame_controllers import Pad
 
 from core.calibration import Calibration
-from core.controller import action_from, on_disconnect
+from core.controller import action_from, on_disconnect, presses
 from core.dashboard_link import DashboardLink, handle, state as dashboard_state
 from core.robot import Arm
 from voice.link import VoicePublisher
@@ -45,18 +45,17 @@ while True:
         homing = False
     was_connected = pad_state.connected
 
-    for name in BUTTONS:
-        if pad.pressed(name):
-            print(f"{name} pressed")
-            if name == 'Start':
-                homing = False
-                calibration.press()
-            elif name == 'Back':
-                if calibration.active:
-                    calibration.cancel()
-                else:
-                    homing = True
-                    print("HOME: going home")
+    for name in presses(pad, pad_state):
+        print(f"{name} pressed")
+        if name == 'Start':
+            homing = False
+            calibration.press()
+        elif name == 'Back':
+            if calibration.active:
+                calibration.cancel()
+            else:
+                homing = True
+                print("HOME: going home")
 
     if dashboard.poll(lambda cmd: handle(cmd, calibration)):
         # Gripper homing blocked for seconds; presses made while waiting are

@@ -5,7 +5,7 @@ from pygame_controllers import State
 
 from core import robot
 from core.calibration import Calibration
-from core.controller import action_from, on_disconnect
+from core.controller import action_from, on_disconnect, presses
 from test_calibration import make_arm
 
 
@@ -67,3 +67,33 @@ def test_on_disconnect_stops_once_and_cancels_calibration(tmp_path, monkeypatch)
     on_disconnect(bot, cal)
     assert bot.stops == 1
     assert not cal.active and arm.unlimited_joint is None
+
+
+class FakePad:
+    def __init__(self, latched):
+        self.latched = set(latched)
+        self.cleared = False
+
+    def pressed(self, name):
+        if name in self.latched:
+            self.latched.discard(name)
+            return True
+        return False
+
+    def clear_presses(self):
+        self.latched.clear()
+        self.cleared = True
+
+
+def test_presses_while_not_ready_are_dropped():
+    # Back before the sticks center must not start homing later on
+    pad = FakePad({'Back'})
+    s = state()
+    s.ready = False
+    assert presses(pad, s) == []
+    assert pad.cleared
+    assert presses(pad, state()) == []
+
+
+def test_presses_when_ready():
+    assert presses(FakePad({'Start', 'Back'}), state()) == ['Back', 'Start']
