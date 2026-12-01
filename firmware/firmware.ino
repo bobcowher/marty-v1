@@ -32,6 +32,14 @@
 #define STATE_UPDATE_MS 100  // Send state updates every 2s (for debugging)
 #define MIN_STEP_PERIOD 200  // Minimum µs between steps (safety floor)
 #define COMMAND_TIMEOUT_MS 150  // Stop motors if no command received
+
+// Acceleration ramp, per motor (accel 0 = jump straight to the commanded rate).
+// Wrist rotate (E1, NEMA 11, direct drive) stalls on instant starts above
+// ~1700 steps/s and tops out at 3333-4000 steps/s even ramped (bench, 2026-11-29).
+#define RAMP_INTERVAL_US 1000
+#define RAMP_START_RATE 800.0   // steps/s it may jump to from rest; clean up to 1250
+#define E1_ACCEL 4000.0         // steps/s^2: 0 to full speed in ~0.6s
+#define E1_MAX_RATE 3000.0      // steps/s cap, under the measured ceiling
 #define SERVO_STEP_SIZE 2  // Degrees per servo step command
 #define SERVO_MIN 0
 #define SERVO_MAX 180
@@ -52,6 +60,11 @@ struct Motor {
   bool step_pin_high;
   long position;
   int dir;  // 1 or -1
+  // Ramped motors only (globals start zeroed: no ramp, no cap)
+  float rate;         // current signed steps/s
+  float target_rate;  // commanded signed steps/s
+  float accel;        // steps/s^2; 0 = instant
+  float max_rate;     // steps/s; 0 = no cap
 };
 
 Motor motor_x;
@@ -175,13 +188,66 @@ void setup() {
   motor_e1.step_pin_high = false;
   motor_e1.position = 0;
   motor_e1.dir = 1;
+  motor_e1.accel = E1_ACCEL;
+  motor_e1.max_rate = E1_MAX_RATE;
 
   setupEncoders();
 
   Serial.println("READY");
 }
 
+// Run at a signed step rate now (ramped motors).
+void applyRate(Motor &m, float r) {
+  if (r == 0) {
+    m.step_period = 0;
+    return;
+  }
+  // Always write the pin: it starts LOW while dir starts at +1
+  m.dir = r > 0 ? 1 : -1;
+  digitalWrite(m.dir_pin, m.dir > 0 ? HIGH : LOW);
+  m.step_period = (unsigned long)(1000000.0 / fabs(r));
+}
+
+// Safety stop: instant, never ramped (STOP command and the watchdog).
+void stopMotor(Motor &m) {
+  m.rate = 0;
+  m.target_rate = 0;
+  m.step_period = 0;
+}
+
+// Move a ramped motor's rate toward its target by at most accel * dt.
+// From rest it may jump to RAMP_START_RATE; it never reverses directly, but
+// slows to RAMP_START_RATE, stops, and starts again the other way.
+void rampMotor(Motor &m, float dt) {
+  if (m.accel == 0) return;
+  float r = m.rate, t = m.target_rate, dv = m.accel * dt;
+  if (r == 0) {
+    if (t == 0) return;
+    r = t > 0 ? min(t, RAMP_START_RATE) : max(t, -RAMP_START_RATE);
+  } else if (t == 0 || (r > 0) != (t > 0)) {
+    float mag = fabs(r) - dv;  // slowing to a stop, or before reversing
+    r = mag <= RAMP_START_RATE ? 0 : (r > 0 ? mag : -mag);
+  } else {
+    r += constrain(t - r, -dv, dv);
+  }
+  m.rate = r;
+  applyRate(m, r);
+}
+
 void setVelocity(Motor &m, int speed) {
+  if (m.accel > 0) {
+    // Ramped: speed is a signed step period in us; set the target rate only
+    float t = 0;
+    if (speed != 0) {
+      unsigned long period = abs(speed) < MIN_STEP_PERIOD ? MIN_STEP_PERIOD : abs(speed);
+      t = 1000000.0 / period;
+      if (m.max_rate > 0 && t > m.max_rate) t = m.max_rate;
+      if (speed < 0) t = -t;
+    }
+    m.target_rate = t;
+    return;
+  }
+
   if (speed == 0) {
     m.step_period = 0;  // stopped
     return;
@@ -257,11 +323,11 @@ void parseCommand(String input) {
     last_command_time = millis();
     Serial.println("MOVE OK x=" + String(motor_x.step_period) + " y=" + String(motor_y.step_period) + " z=" + String(motor_z.step_period) + " e0=" + String(motor_e0.step_period) + " e1=" + String(motor_e1.step_period));
   } else if (command == "STOP") {
-    setVelocity(motor_x,  0);
-    setVelocity(motor_y,  0);
-    setVelocity(motor_z,  0);
-    setVelocity(motor_e0, 0);
-    setVelocity(motor_e1, 0);
+    stopMotor(motor_x);
+    stopMotor(motor_y);
+    stopMotor(motor_z);
+    stopMotor(motor_e0);
+    stopMotor(motor_e1);
   } else {
     Serial.println("ERROR Unknown command: " + command);
   }
@@ -281,11 +347,20 @@ void loop() {
   // Re-read time here since parseCommand updates last_command_time
   unsigned long watchdog_now = millis();
   if (last_command_time > 0 && (watchdog_now - last_command_time) > COMMAND_TIMEOUT_MS) {
-    motor_x.step_period = 0;
-    motor_y.step_period = 0;
-    motor_z.step_period = 0;
-    motor_e0.step_period = 0;
-    motor_e1.step_period = 0;
+    // stopMotor also clears ramp state, or a ramped motor would start up again
+    stopMotor(motor_x);
+    stopMotor(motor_y);
+    stopMotor(motor_z);
+    stopMotor(motor_e0);
+    stopMotor(motor_e1);
+  }
+
+  // Acceleration ramps
+  static unsigned long last_ramp_us = micros();
+  unsigned long ramp_now = micros();
+  if (ramp_now - last_ramp_us >= RAMP_INTERVAL_US) {
+    rampMotor(motor_e1, (ramp_now - last_ramp_us) / 1000000.0);
+    last_ramp_us = ramp_now;
   }
 
   // Update motors (non-blocking, runs continuously)

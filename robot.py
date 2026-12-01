@@ -177,7 +177,8 @@ class Arm():
         """Reset position tracking to zero."""
         self.position = [0, 0, 0, 0, 0, 90]
 
-    def raw_to_deg(self, joint, raw, zero_raw):
+    @staticmethod
+    def raw_to_deg(joint, raw, zero_raw):
         """Degrees from zero, wrapped to [-180, 180)."""
         counts = (raw - zero_raw + ENCODER_COUNTS // 2) % ENCODER_COUNTS - ENCODER_COUNTS // 2
         return ANGLE_SIGN[joint] * counts * 360.0 / ENCODER_COUNTS
@@ -237,7 +238,8 @@ class Arm():
             self._limited = limited
         return action
 
-    def load_calibration(self):
+    @staticmethod
+    def load_calibration():
         if not os.path.exists(CALIBRATION_FILE):
             return {}
         with open(CALIBRATION_FILE) as f:
@@ -254,7 +256,8 @@ class Arm():
         with open(CALIBRATION_FILE, 'w') as f:
             json.dump({str(j): cal for j, cal in sorted(self.calibration.items())}, f, indent=2)
 
-    def get_arduino_port(self):
+    @staticmethod
+    def get_arduino_port():
         """Returns the Arduino port or None.
 
         Genuine Arduino boards win over generic USB-serial chips: the gripper

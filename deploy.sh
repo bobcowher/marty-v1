@@ -5,11 +5,22 @@
 #   ./deploy.sh firmware             also flash the main firmware, then restart the service
 #   ./deploy.sh firmware/i2c_scan    flash a test sketch; the service stays stopped
 #                                    (run ./deploy.sh firmware to go back)
+#
+# Flashing resets the Mega and drops the arm, so it is refused unless
+# check_home.py sees every calibrated joint at home. Add --force to skip
+# the check (e.g. going back from a test sketch, which sends no STATE).
 set -e
 
 HOST=marty
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
-SKETCH=${1:-}
+SKETCH=""
+FORCE=""
+for arg in "$@"; do
+    case "$arg" in
+        --force) FORCE=1 ;;
+        *) SKETCH=$arg ;;
+    esac
+done
 
 if [ -n "$(git status --porcelain -- '*.py' '*.ino' marty.service build.sh)" ]; then
     echo "WARNING: uncommitted Python/firmware/service changes won't be deployed."
@@ -28,8 +39,16 @@ ssh "$HOST" "cd ~/marty-v1 \
     && git log --oneline -1"
 
 if [ -n "$SKETCH" ]; then
-    # main.py holds the serial port, so stop it before uploading.
-    ssh "$HOST" "systemctl --user stop marty && cd ~/marty-v1 && ./build.sh $SKETCH"
+    # main.py holds the serial port, so stop it before checking and uploading.
+    ssh "$HOST" "systemctl --user stop marty"
+    if [ -n "$FORCE" ]; then
+        echo "--force: skipping the home check."
+    elif ! ssh "$HOST" "cd ~/marty-v1 && ~/miniconda3/envs/marty-v1/bin/python check_home.py"; then
+        ssh "$HOST" "systemctl --user start marty"
+        echo "Not flashed. marty service restarted."
+        exit 1
+    fi
+    ssh "$HOST" "cd ~/marty-v1 && ./build.sh $SKETCH"
     if [ "$SKETCH" != "firmware" ]; then
         echo "Flashed $SKETCH. marty service left stopped. Read output with:"
         echo "  ssh $HOST 'stty -F /dev/ttyACM0 115200 raw -echo; timeout 10 cat /dev/ttyACM0'"
