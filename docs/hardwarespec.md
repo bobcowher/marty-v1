@@ -124,7 +124,9 @@ TMC2209 in StealthChop may limit torque on high-inductance motors.
 
 **VREF:** 0.67V (peak = rated, 0.47A RMS). Up to 0.95V = full 0.67A RMS if it runs cool.
 Formula (BTT wiki / Trinamic): I_RMS = (Vref/2.5) × 0.325/(Rs+0.02) × 1/√2, i.e. Vref = 1.41 × I_RMS at 0.11Ω.
-Was 0.47V (0.33A RMS) until 2026-11-30: stalled against a stiff USB cable at speed.
+Was 0.47V (0.33A RMS) until 2026-11-30: stalled against a stiff USB cable at speed. Now 0.74V (measured; ~0.52A RMS), capped at 1200 steps/s: turns smoothly.
+
+**TODO:** replace with a geared motor. 6 Ncm direct drive has no margin for cable drag.
 
 **Pins:** STEP=36, DIR=34, ENABLE=30
 
