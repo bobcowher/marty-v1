@@ -197,12 +197,30 @@ The dashboard (`dashboard/app.py`, port 8080) is its own service, so a fault the
 The page (`dashboard/static/`: `index.html`, `hud.css`, `hud.js`) gets that state over server-sent events (`GET /api/stream`; `GET /api/state` for a single snapshot). On screen:
 
 - **Header:** link status, mode (DRIVING / HOMING / CALIBRATING / IDLE), pad status (green live, amber "center sticks", red none), update rate.
-- **Camera:** a "no signal" placeholder; a stream drops into `<img id="camera">` later.
+- **Camera:** the live feed from the camera service (below), with resolution and fps; static and "NO SIGNAL" when it isn't running.
 - **Arm side view:** shoulder, elbow and tilt drawn live, plus a dial for wrist rotate. A joint with no reading is drawn dashed at home. Link lengths are rough (`LINK` in `hud.js`); if a joint draws mirrored compared to the real arm, flip its entry in `DRAW_SIGN`.
 - **Controller:** both sticks (labelled with the joint each axis drives), every button, and a bar per joint showing the command main.py sent, homing included.
 - **LINK LOST** greys the screen when no state has arrived for 2 s.
 
 Prompts are printed to the journal (`journalctl --user-unit marty -f`) and spoken through the voice client (below).
+
+### Camera
+
+A Logitech C920 (on a tripod for now). `camera/service.py` runs as its own service (`marty-camera`), owns the camera and publishes every frame on ZMQ PUB 5559 as a JSON header (`seq`, `t`, `width`, `height`, `format`, `device`) plus the camera's JPEG bytes, unchanged. `t` is `time.monotonic()` on marty, the same clock as `state['t']` from main.py, so frames pair with joint state and actions. Gaps in `seq` are dropped frames: a slow reader never slows the camera.
+
+Settings are fixed for training data: 640x480 @ 30 fps, autofocus off (`FOCUS` in `camera/service.py`), frame rate held at 30 in dim light; auto exposure and white balance on.
+
+Reading frames (on marty or over the network):
+
+```python
+from camera.client import CameraClient
+cam = CameraClient("tcp://marty.local:5559")
+frame = cam.latest()          # newest frame (a policy), or None after 1 s
+for frame in cam.frames():    # every frame in order (a recorder)
+    rgb = frame.image()       # H x W x 3 uint8
+```
+
+The dashboard is just another consumer: it relays frames to the page at `/video` and reports `/api/camera`.
 
 ### Voice
 

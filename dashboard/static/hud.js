@@ -446,6 +446,26 @@ function drawNoise() {
 }
 drawNoise();
 if (!reducedMotion) setInterval(drawNoise, 90);
+
+// Live feed from the camera service: show it while frames flow, noise otherwise
+async function checkCamera() {
+  const img = $('camera');
+  let status = null;
+  try { status = await (await fetch('/api/camera')).json(); } catch (e) { /* dashboard down */ }
+  const live = !!(status && status.frames);
+  if (live && img.hidden) {
+    img.src = '/video?' + Date.now();
+    img.hidden = false;
+  } else if (!live && !img.hidden) {
+    img.removeAttribute('src');  // closes the stream
+    img.hidden = true;
+  }
+  $('noise').hidden = $('no-signal').hidden = live;
+  $('cam-label').textContent = live ? `CAM 01 · ${status.width}×${status.height} · ${Math.round(status.fps)} FPS` : 'CAM 01';
+}
+$('camera').onerror = () => { $('camera').hidden = true; };  // retried by the next check
+checkCamera();
+setInterval(checkCamera, 1000);
 function tick() { $('clock').textContent = new Date().toLocaleTimeString([], { hour12: false }) + ' · REC —'; }
 tick(); setInterval(tick, 1000);
 

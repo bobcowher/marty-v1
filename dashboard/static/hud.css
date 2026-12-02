@@ -172,3 +172,5 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
   *, *::before, *::after { animation: none !important; transition: none !important; }
   #boot { display: none; }
 }
+
+#camera-panel .label, #camera-panel .cam-clock { z-index: 2; background: #05090dcc; padding: 2px 6px; }

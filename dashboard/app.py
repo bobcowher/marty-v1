@@ -6,6 +6,7 @@ forwards commands to it (ZMQ 5558). Open http://marty.local:8080.
 
     python -m dashboard.app
 """
+import collections
 import json
 import threading
 import time
@@ -13,12 +14,15 @@ import time
 import zmq
 from flask import Flask, Response, jsonify
 
+from camera.client import PORT as CAMERA_PORT, decode
+
 HOME_GRIPPER_TIMEOUT_MS = 30000  # gripper homing blocks main.py for seconds
 KEEPALIVE_S = 1.0  # stream comment when no state arrives, so a closed tab is noticed
+VIDEO_IDLE_S = 5.0  # end a /video response after this long without frames (the page retries)
 
 
 def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558", req_timeout_ms=1000,
-               home_timeout_ms=HOME_GRIPPER_TIMEOUT_MS):
+               home_timeout_ms=HOME_GRIPPER_TIMEOUT_MS, camera_addr=f"tcp://localhost:{CAMERA_PORT}"):
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     ctx = zmq.Context.instance()
     latest = {'state': None, 'at': 0.0, 'seq': 0}
@@ -37,6 +41,25 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
                 arrived.notify_all()
 
     threading.Thread(target=subscribe, daemon=True).start()
+
+    # Camera: the dashboard is just another consumer of the camera service
+    camera = {'frame': None, 'at': 0.0, 'arrivals': collections.deque(maxlen=30)}
+    camera_arrived = threading.Condition()
+
+    def watch_camera():
+        sub = ctx.socket(zmq.SUB)
+        sub.setsockopt(zmq.SUBSCRIBE, b'')
+        sub.setsockopt(zmq.RCVHWM, 2)
+        sub.connect(camera_addr)
+        while True:
+            frame = decode(sub.recv_multipart())
+            with camera_arrived:
+                camera['frame'] = frame
+                camera['at'] = time.monotonic()
+                camera['arrivals'].append(camera['at'])
+                camera_arrived.notify_all()
+
+    threading.Thread(target=watch_camera, daemon=True).start()
 
     req_lock = threading.Lock()
     req = {'socket': None}
@@ -104,7 +127,32 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
     def cancel():
         return send({'cmd': 'cancel'})
 
-    # Room for a camera later, e.g. GET /video as MJPEG
+    @app.get('/api/camera')
+    def camera_status():
+        frame, arrivals = camera['frame'], list(camera['arrivals'])
+        age = time.monotonic() - camera['at'] if frame else None
+        fps = (len(arrivals) - 1) / (arrivals[-1] - arrivals[0]) if len(arrivals) > 1 and arrivals[-1] > arrivals[0] else 0.0
+        return jsonify({'frames': frame is not None and age < 2, 'fps': round(fps, 1),
+                        'width': frame.width if frame else None, 'height': frame.height if frame else None,
+                        'age_s': None if age is None else round(age, 1)})
+
+    @app.get('/video')
+    def video():
+        """MJPEG for the page's <img>: the newest frame each time, so a slow browser skips frames."""
+        def parts():
+            seen = camera['frame']  # compare objects, not seq: seq restarts with the service
+            idle_since = time.monotonic()
+            while time.monotonic() - idle_since < VIDEO_IDLE_S:
+                with camera_arrived:
+                    camera_arrived.wait(KEEPALIVE_S)
+                    frame = camera['frame']
+                if frame is None or frame is seen:
+                    continue
+                seen, idle_since = frame, time.monotonic()
+                yield (b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '
+                       + str(len(frame.jpeg)).encode() + b'\r\n\r\n' + frame.jpeg + b'\r\n')
+        return Response(parts(), mimetype='multipart/x-mixed-replace; boundary=frame',
+                        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
     return app
 
