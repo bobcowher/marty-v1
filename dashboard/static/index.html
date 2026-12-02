@@ -3,131 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Marty</title>
-<style>
-  body { font-family: system-ui, sans-serif; margin: 2rem; background: #f6f6f4; color: #222; }
-  h1 { font-size: 1.4rem; margin: 0 0 1rem; }
-  table { border-collapse: collapse; background: #fff; }
-  th, td { padding: .5rem .9rem; border-bottom: 1px solid #e3e3e0; text-align: left; }
-  th { font-weight: 600; font-size: .85rem; color: #666; }
-  td.num { font-variant-numeric: tabular-nums; text-align: right; }
-  tr.active td { background: #fff6d6; }
-  button { padding: .35rem .8rem; font: inherit; cursor: pointer; }
-  button:disabled { cursor: default; }
-  #status { margin: 1rem 0; padding: .8rem 1rem; background: #fff; border-left: 4px solid #999; min-height: 1.4rem; }
-  #status.confirm { border-color: #d08700; background: #fff6d6; font-weight: 600; }
-  #status.error { border-color: #c62828; background: #fdecea; }
-  .muted { color: #999; }
-</style>
+<title>MARTY // ARM CONTROL</title>
+<link rel="stylesheet" href="/static/hud.css">
 </head>
 <body>
-<h1>Marty</h1>
 
-<div id="status">Connecting…</div>
-<button id="cancel" hidden>Cancel</button>
+<div id="boot" aria-hidden="true"><pre id="boot-text"></pre></div>
+<div id="link-lost" hidden>LINK LOST <small id="link-lost-detail">waiting for main.py</small></div>
 
-<h2 style="font-size:1.1rem">Joints</h2>
-<p class="muted">Pick a joint, jog it to its zero pose with the controller, press Start to lock it.</p>
-<table>
-  <thead><tr><th>Joint</th><th>Zero pose</th><th>Angle</th><th>Zero (raw)</th><th>Range</th><th>Home</th><th></th></tr></thead>
-  <tbody id="joints"></tbody>
-</table>
+<header class="panel">
+  <div class="brand">MARTY <span class="dim">v1</span> <span class="sep">▸</span> <span id="link">CONNECTING</span></div>
+  <div class="mode">MODE <b id="mode">—</b></div>
+  <div class="padstat"><span id="pad-dot" class="dot"></span> <span id="pad-name">NO PAD</span></div>
+  <div class="rate"><span id="rate">0</span> Hz</div>
+</header>
 
-<h2 style="font-size:1.1rem">Gripper</h2>
-<table>
-  <tbody><tr><td id="gripper">—</td><td><button id="home-gripper">Home</button></td></tr></tbody>
-</table>
+<main>
+  <section id="camera-panel" class="panel corners">
+    <div class="label">CAM 01</div>
+    <canvas id="noise" width="160" height="90"></canvas>
+    <img id="camera" alt="" hidden>
+    <div class="no-signal">NO SIGNAL</div>
+    <div class="cam-clock" id="clock"></div>
+  </section>
 
-<script>
-const JOINTS = ['Base', 'Shoulder', 'Elbow', 'Wrist tilt', 'Wrist rotate'];
-const ZERO_POSE = ['straight', 'vertical', 'rest', 'straight', 'straight'];
-const STALE_S = 2;
+  <section id="arm-panel" class="panel">
+    <div class="label">ARM // SIDE VIEW</div>
+    <svg id="arm" viewBox="-250 -300 500 330" preserveAspectRatio="xMidYMid meet"></svg>
+  </section>
 
-const tbody = document.getElementById('joints');
-const statusEl = document.getElementById('status');
-const cancelBtn = document.getElementById('cancel');
-const gripperBtn = document.getElementById('home-gripper');
-let lastError = null;   // a failed command, shown until the next one
-let busy = false;       // a command is in flight
+  <section id="prompt" class="panel" hidden>
+    <div id="prompt-text"></div>
+    <button id="cancel" hidden>CANCEL</button>
+  </section>
 
-JOINTS.forEach((name, j) => {
-  const tr = document.createElement('tr');
-  tr.innerHTML = `<td>${name}</td><td>${ZERO_POSE[j]}</td><td class="num"></td><td class="num"></td>
-                  <td class="num"></td><td class="num"></td><td><button>Calibrate</button></td>`;
-  tr.querySelector('button').onclick = () => command(`/api/calibrate/${j}`);
-  tbody.appendChild(tr);
-});
-cancelBtn.onclick = () => command('/api/cancel');
-gripperBtn.onclick = () => command('/api/home_gripper');
+  <section id="bottom">
+    <div id="gauges"></div>
+    <div id="controller-panel" class="panel">
+      <div class="label">CONTROLLER</div>
+      <svg id="pad" viewBox="0 0 300 160"></svg>
+      <div id="actions"></div>
+    </div>
+    <div id="gripper-panel" class="panel">
+      <div class="label">GRIPPER</div>
+      <div class="big" id="gripper-pos">—</div>
+      <div class="small" id="gripper-state">not connected</div>
+      <button id="home-gripper">HOME</button>
+    </div>
+  </section>
+</main>
 
-async function command(url) {
-  busy = true;
-  lastError = null;
-  try {
-    const r = await fetch(url, { method: 'POST' });
-    const body = await r.json();
-    if (!body.ok) lastError = body.error;
-  } catch (e) {
-    lastError = 'dashboard not reachable';
-  }
-  busy = false;
-  refresh();
-}
-
-const fmt = v => v === null || v === undefined ? '<span class="muted">—</span>' : v.toFixed(1) + '°';
-
-function render(s) {
-  const stale = s === null || s.age_s > STALE_S;
-  const calibrating = s && s.calibrating !== null;
-  JOINTS.forEach((_, j) => {
-    const cells = tbody.children[j].children;
-    const lim = s && s.limits[j];
-    cells[2].innerHTML = s ? fmt(s.joint_pos[j]) : '';
-    cells[3].innerHTML = s && s.zeros[j] !== null ? s.zeros[j] : '<span class="muted">not set</span>';
-    cells[4].innerHTML = lim ? `${lim.min}° … ${lim.max}°` : '<span class="muted">—</span>';
-    cells[5].innerHTML = lim ? `${lim.home}°` : '<span class="muted">—</span>';
-    cells[6].firstChild.disabled = stale || busy || calibrating || !s.encoders_ok[j];
-    tbody.children[j].className = calibrating && s.calibrating === j ? 'active' : '';
-  });
-  if (s && s.gripper) {
-    document.getElementById('gripper').textContent =
-      `position ${s.gripper.position}, ${s.gripper.homed ? 'homed' : 'not homed (locked)'}`;
-  } else {
-    document.getElementById('gripper').innerHTML = '<span class="muted">not connected</span>';
-  }
-  gripperBtn.disabled = stale || busy || calibrating || !(s && s.gripper);
-  cancelBtn.hidden = !calibrating;
-
-  statusEl.className = '';
-  if (s === null) {
-    statusEl.textContent = 'No state from main.py (is the marty service running?)';
-    statusEl.className = 'error';
-  } else if (stale) {
-    statusEl.textContent = `main.py stopped publishing ${s.age_s.toFixed(0)}s ago`;
-    statusEl.className = 'error';
-  } else if (lastError) {
-    statusEl.textContent = lastError;
-    statusEl.className = 'error';
-  } else if (s.awaiting_confirm) {
-    statusEl.textContent = 'Far from the old zero. Press Start again to confirm, or Cancel.';
-    statusEl.className = 'confirm';
-  } else {
-    statusEl.textContent = s.message || 'Ready';
-  }
-}
-
-async function refresh() {
-  try {
-    const r = await fetch('/api/state');
-    render(r.ok ? await r.json() : null);
-  } catch (e) {
-    statusEl.textContent = 'Dashboard not reachable';
-    statusEl.className = 'error';
-  }
-}
-
-setInterval(refresh, 200);
-refresh();
-</script>
+<div id="scanlines" aria-hidden="true"></div>
+<script src="/static/hud.js"></script>
 </body>
 </html>

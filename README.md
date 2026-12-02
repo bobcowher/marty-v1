@@ -141,7 +141,7 @@ SG90 servo is too weak for the current gripper design and the sliders stick unde
 Each joint's range and home are fixed in `robot.py` (`JOINT_RANGES`). Calibrating a joint only sets where its zero is; the limits and home follow from that.
 
 1. **Check the robot is up.** `ssh marty 'systemctl --user is-active marty marty-dashboard'` should say `active` twice. If not, run `./deploy.sh`.
-2. **Open the dashboard:** http://marty.local:8080. Each joint shows its live angle, saved zero, range and home.
+2. **Open the dashboard:** http://marty.local:8080. Each joint has a gauge: its range as an arc, amber slow zones near the limits, a green home tick, the live angle and the saved zero.
 3. **(Optional) start the voice on the desktop** so Marty speaks the prompts: `python -m voice.link`.
 4. **Click Calibrate on a joint.** Marty says e.g. "Elbow: move to rest, then press Start". Jog the joint to its zero pose with the sticks:
 
@@ -153,7 +153,7 @@ Each joint's range and home are fixed in `robot.py` (`JOINT_RANGES`). Calibratin
    | Wrist tilt | straight, no tilt |
    | Wrist rotate | straight |
 
-5. **Press Start** on the controller to lock it. "Zero saved" means done. Press Back to check it goes home.
+5. **Press Start** on the controller to lock it. The joint glows amber on the gauge and the arm drawing while it's being calibrated; the gauge flashes green on "Zero saved". Press Back to check it goes home.
 
 Things to know:
 - **Soft limits are off for the joint you're calibrating** (the others stay on). Watch the arm.
@@ -192,7 +192,15 @@ Two per-joint signs in `robot.py` connect the pieces. `ANGLE_SIGN` sets which wa
 
 A joint without a saved zero has no limits or home (the base, until its encoder goes in). Home is the pose that sits well with gravity when power is off.
 
-The dashboard (`dashboard/app.py`, port 8080) is its own service, so a fault there can't stall the control loop. `main.py` publishes state as JSON on ZMQ PUB 5557 at 5 Hz and answers commands on ZMQ REP 5558: `{"cmd": "calibrate", "joint": j}`, `{"cmd": "home_gripper"}`, `{"cmd": "cancel"}`.
+The dashboard (`dashboard/app.py`, port 8080) is its own service, so a fault there can't stall the control loop. `main.py` publishes state as JSON on ZMQ PUB 5557 at 25 Hz (joints, calibration, gripper, the pad's sticks and buttons, the command sent this loop, homing) and answers commands on ZMQ REP 5558: `{"cmd": "calibrate", "joint": j}`, `{"cmd": "home_gripper"}`, `{"cmd": "cancel"}`.
+
+The page (`dashboard/static/`: `index.html`, `hud.css`, `hud.js`) gets that state over server-sent events (`GET /api/stream`; `GET /api/state` for a single snapshot). On screen:
+
+- **Header:** link status, mode (DRIVING / HOMING / CALIBRATING / IDLE), pad status (green live, amber "center sticks", red none), update rate.
+- **Camera:** a "no signal" placeholder; a stream drops into `<img id="camera">` later.
+- **Arm side view:** shoulder, elbow and tilt drawn live, plus a dial for wrist rotate. A joint with no reading is drawn dashed at home. Link lengths are rough (`LINK` in `hud.js`); if a joint draws mirrored compared to the real arm, flip its entry in `DRAW_SIGN`.
+- **Controller:** both sticks (labelled with the joint each axis drives), every button, and a bar per joint showing the command main.py sent, homing included.
+- **LINK LOST** greys the screen when no state has arrived for 2 s.
 
 Prompts are printed to the journal (`journalctl --user-unit marty -f`) and spoken through the voice client (below).
 

@@ -82,8 +82,11 @@ def test_command_times_out_when_main_py_is_down():
 
 def test_page_is_served(peer):
     _, sub_addr, req_addr, _ = peer
-    r = create_app(sub_addr, req_addr).test_client().get('/')
-    assert r.status_code == 200 and b'Calibrate' in r.data
+    client = create_app(sub_addr, req_addr).test_client()
+    r = client.get('/')
+    assert r.status_code == 200 and b'/static/hud.js' in r.data and b'/static/hud.css' in r.data
+    assert client.get('/static/hud.js').status_code == 200
+    assert client.get('/static/hud.css').status_code == 200
 
 
 def test_command_while_another_is_in_flight_is_refused(peer):

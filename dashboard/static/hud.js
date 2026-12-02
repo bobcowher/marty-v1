@@ -1,0 +1,408 @@
+// Marty HUD. State streams in from /api/stream (main.py publishes at 25 Hz);
+// the arm, gauge needles and sticks ease toward it every animation frame.
+
+// ---- Tuning: change these to match the real arm ----------------------------
+const LINK = { upper: 100, fore: 92, hand: 34 };  // drawing lengths (rough proportions)
+const ELBOW_STRAIGHT_DEG = 59.3;  // elbow reading when the arm is straight (0 = rest)
+const DRAW_SIGN = [1, 1, 1, 1, 1];  // flip a joint that draws mirrored vs. the real arm
+const STALE_S = 2;     // no state for this long = link lost
+const SMOOTH_MS = 80;  // easing time constant
+
+const JOINTS = ['BASE', 'SHOULDER', 'ELBOW', 'TILT', 'ROTATE'];
+const ACTIONS = ['BASE', 'SHO', 'ELB', 'TLT', 'ROT', 'GRP'];
+const SAVED = 'Zero saved';
+const SVG = 'http://www.w3.org/2000/svg';
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const $ = id => document.getElementById(id);
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const rad = d => d * Math.PI / 180;
+// A point r from (cx, cy) at angle a degrees from straight up, clockwise positive.
+const polar = (cx, cy, r, a) => [cx + r * Math.sin(rad(a)), cy - r * Math.cos(rad(a))];
+
+// ---- Live state --------------------------------------------------------------
+let S = null;            // latest state from main.py
+let lastMsgAt = 0;       // performance.now() of the last state
+let msgCount = 0;
+let busy = false;        // a command is in flight
+let booted = reducedMotion;  // boot sequence finished (LINK LOST waits for it)
+let lastError = null;    // shown until the next command
+let flash = null;        // {text, kind, until, joint}: a short message after calibration
+let prevCalibrating = null, prevMessage = '';
+const shown = [0, 0, 0, 0, 0];  // eased joint angles
+const sticks = { lx: 0, ly: 0, rx: 0, ry: 0 };
+const trails = { l: [], r: [] };
+
+// ---- Arm drawing ---------------------------------------------------------------
+const arm = $('arm');
+const PIVOT = [0, -66];
+(function buildArm() {
+  const grid = el('g', { class: 'grid' }, arm);
+  for (let x = -240; x <= 240; x += 40) el('line', { x1: x, y1: -300, x2: x, y2: 0 }, grid);
+  for (let y = -280; y <= 0; y += 40) el('line', { x1: -250, y1: y, x2: 250, y2: y }, grid);
+  el('line', { class: 'floor', x1: -250, y1: 0, x2: 250, y2: 0 }, arm);
+  el('rect', { class: 'pedestal', x: PIVOT[0] - 26, y: PIVOT[1] + 8, width: 52, height: -PIVOT[1] - 8, rx: 3 }, arm);
+  for (const id of ['upper', 'fore', 'hand']) el('line', { id: `l-${id}`, class: 'link' }, arm);
+  el('line', { id: 'jaw-a', class: 'jaw' }, arm);
+  el('line', { id: 'jaw-b', class: 'jaw' }, arm);
+  for (const id of ['shoulder', 'elbow', 'wrist']) el('circle', { id: `j-${id}`, class: 'joint', r: id === 'shoulder' ? 9 : 7 }, arm);
+  el('circle', { id: 'roll', class: 'roll', r: 14 }, arm);
+  el('line', { id: 'roll-tick', class: 'roll-tick' }, arm);
+  for (const j of [1, 2, 3]) {
+    const t = el('text', { id: `tag-${j}`, class: 'tag' }, arm);
+    t.textContent = '';
+  }
+})();
+
+function setLine(id, a, b) {
+  const l = $(id);
+  l.setAttribute('x1', a[0].toFixed(1)); l.setAttribute('y1', a[1].toFixed(1));
+  l.setAttribute('x2', b[0].toFixed(1)); l.setAttribute('y2', b[1].toFixed(1));
+}
+function setCircle(id, p) { $(id).setAttribute('cx', p[0].toFixed(1)); $(id).setAttribute('cy', p[1].toFixed(1)); }
+function setTag(j, p, dx, dy) {
+  const t = $(`tag-${j}`);
+  const live = S && S.joint_pos[j] !== null;
+  t.setAttribute('x', (p[0] + dx).toFixed(1)); t.setAttribute('y', (p[1] + dy).toFixed(1));
+  t.textContent = live ? `${shown[j].toFixed(1)}°` : 'NO READING';
+  t.classList.toggle('blind', !live);
+}
+
+function drawArm() {
+  const a1 = DRAW_SIGN[1] * shown[1];
+  const a2 = a1 + DRAW_SIGN[2] * (shown[2] - ELBOW_STRAIGHT_DEG);
+  const a3 = a2 + DRAW_SIGN[3] * shown[3];
+  const elbow = polar(...PIVOT, LINK.upper, a1);
+  const wrist = polar(...elbow, LINK.fore, a2);
+  const tip = polar(...wrist, LINK.hand, a3);
+  setLine('l-upper', PIVOT, elbow);
+  setLine('l-fore', elbow, wrist);
+  setLine('l-hand', wrist, tip);
+  setLine('jaw-a', tip, polar(...tip, 16, a3 - 28));
+  setLine('jaw-b', tip, polar(...tip, 16, a3 + 28));
+  setCircle('j-shoulder', PIVOT); setCircle('j-elbow', elbow); setCircle('j-wrist', wrist); setCircle('roll', wrist);
+  setLine('roll-tick', wrist, polar(...wrist, 14, DRAW_SIGN[4] * shown[4]));
+  setTag(1, PIVOT, 16, 22);
+  setTag(2, elbow, 14, -12);
+  setTag(3, tip, 12, -12);
+
+  const links = { 1: 'l-upper', 2: 'l-fore', 3: 'l-hand' };
+  for (const [j, id] of Object.entries(links)) {
+    const l = $(id);
+    l.classList.toggle('blind', !S || S.joint_pos[j] === null);
+    l.classList.toggle('cal', !!S && S.calibrating === +j);
+  }
+  $('roll').style.stroke = S && S.calibrating === 4 ? 'var(--amber)' : '';
+}
+
+// ---- Gauges ----------------------------------------------------------------------
+const GR = 52;  // gauge radius
+function arcPath(r, from, to) {
+  const [lo, hi] = from < to ? [from, to] : [to, from];
+  const p = polar(0, 0, r, lo), q = polar(0, 0, r, hi);
+  return `M${p[0].toFixed(1)} ${p[1].toFixed(1)} A${r} ${r} 0 ${hi - lo > 180 ? 1 : 0} 1 ${q[0].toFixed(1)} ${q[1].toFixed(1)}`;
+}
+const gauges = JOINTS.map((name, j) => {
+  const box = document.createElement('div');
+  box.className = 'panel gauge';
+  box.innerHTML = `<div class="label">${name}</div>`;
+  const svg = el('svg', { viewBox: '-66 -62 132 106' }, box);
+  const parts = {
+    arc: el('path', { class: 'arc' }, svg),
+    slowLo: el('path', { class: 'slow' }, svg),
+    slowHi: el('path', { class: 'slow' }, svg),
+    home: el('line', { class: 'home' }, svg),
+    needle: el('line', { class: 'needle', x1: 0, y1: 0 }, svg),
+    hub: el('circle', { class: 'hub', r: 3.5 }, svg),
+  };
+  const value = document.createElement('div'); value.className = 'big'; box.appendChild(value);
+  const sub = document.createElement('div'); sub.className = 'small'; box.appendChild(sub);
+  const btn = document.createElement('button'); btn.textContent = 'CALIBRATE'; box.appendChild(btn);
+  btn.onclick = () => command(`/api/calibrate/${j}`);
+  $('gauges').appendChild(box);
+  return { box, svg, parts, value, sub, btn };
+});
+
+function renderGauge(j) {
+  const g = gauges[j], lim = S && S.limits[j], s = DRAW_SIGN[j];
+  const live = S && S.joint_pos[j] !== null;
+  let off = null;
+  if (!S) off = '—';
+  else if (!S.encoders_ok[j] && !lim) off = 'NO ENCODER';
+  else if (!lim) off = 'NOT ZEROED';
+  else if (!live) off = 'NO READING';
+  g.box.classList.toggle('off', !!off);
+  g.svg.style.visibility = lim ? 'visible' : 'hidden';
+  if (lim) {
+    g.parts.arc.setAttribute('d', arcPath(GR, s * lim.min, s * lim.max));
+    const slow = Math.min(lim.slow || 0, (lim.max - lim.min) / 2);
+    g.parts.slowLo.setAttribute('d', slow ? arcPath(GR, s * lim.min, s * (lim.min + slow)) : '');
+    g.parts.slowHi.setAttribute('d', slow ? arcPath(GR, s * (lim.max - slow), s * lim.max) : '');
+    const h1 = polar(0, 0, GR - 9, s * lim.home), h2 = polar(0, 0, GR + 7, s * lim.home);
+    g.parts.home.setAttribute('x1', h1[0]); g.parts.home.setAttribute('y1', h1[1]);
+    g.parts.home.setAttribute('x2', h2[0]); g.parts.home.setAttribute('y2', h2[1]);
+    g.parts.needle.style.visibility = live ? 'visible' : 'hidden';
+  }
+  g.value.textContent = off || `${shown[j].toFixed(1)}°`;
+  g.sub.textContent = S && S.zeros[j] !== null ? `ZERO ${S.zeros[j]}` : (j === 0 ? 'ENCODER COMING' : 'ZERO NOT SET');
+  const calibrating = S && S.calibrating !== null;
+  g.btn.disabled = lost() || busy || calibrating || !S || !S.encoders_ok[j];
+  g.box.classList.toggle('cal', !!S && S.calibrating === j);
+  g.box.classList.toggle('saved', !!flash && flash.joint === j && performance.now() < flash.until);
+}
+function drawNeedle(j) {
+  const n = polar(0, 0, GR - 4, DRAW_SIGN[j] * shown[j]);
+  gauges[j].parts.needle.setAttribute('x2', n[0].toFixed(1));
+  gauges[j].parts.needle.setAttribute('y2', n[1].toFixed(1));
+  if (S && S.joint_pos[j] !== null && !gauges[j].box.classList.contains('off')) {
+    gauges[j].value.textContent = `${shown[j].toFixed(1)}°`;
+  }
+}
+
+// ---- Controller --------------------------------------------------------------------
+const pad = $('pad');
+const padButtons = {};
+(function buildPad() {
+  const g = el('g', { id: 'pad-body' }, pad);
+  const btn = (name, shape, label) => {
+    shape.classList.add('btn');
+    g.appendChild(shape);
+    const [x, y] = shape.tagName === 'circle'
+      ? [+shape.getAttribute('cx'), +shape.getAttribute('cy')]
+      : [+shape.getAttribute('x') + +shape.getAttribute('width') / 2, +shape.getAttribute('y') + +shape.getAttribute('height') / 2];
+    const t = el('text', { x, y }, g); t.textContent = label;
+    padButtons[name] = [shape, t];
+  };
+  const rect = (x, y, w, h) => el('rect', { x, y, width: w, height: h, rx: 3 });
+  btn('LT', rect(44, 4, 66, 12), 'LT · OPEN');
+  btn('RT', rect(190, 4, 66, 12), 'RT · CLOSE');
+  btn('LB', rect(44, 20, 66, 12), 'LB · TILT');
+  btn('RB', rect(190, 20, 66, 12), 'RB · TILT');
+  el('path', { class: 'body', d: 'M62 38 Q150 26 238 38 Q286 48 291 108 Q293 152 258 152 Q232 152 216 122 L84 122 Q68 152 42 152 Q7 152 9 108 Q14 48 62 38 Z' }, g);
+  // d-pad
+  el('path', { class: 'btn', id: 'dpad', d: 'M54 58 h12 v12 h12 v12 h-12 v12 h-12 v-12 h-12 v-12 h12 Z' }, g);
+  btn('Back', rect(124, 56, 22, 9), 'BACK');
+  btn('Start', rect(154, 56, 22, 9), 'START');
+  el('text', { x: 135, y: 72, class: 'axis' }, g).textContent = 'HOME';
+  el('text', { x: 165, y: 72, class: 'axis' }, g).textContent = 'CAL';
+  btn('Y', el('circle', { cx: 240, cy: 58, r: 8 }), 'Y');
+  btn('B', el('circle', { cx: 256, cy: 74, r: 8 }), 'B');
+  btn('A', el('circle', { cx: 240, cy: 90, r: 8 }), 'A');
+  btn('X', el('circle', { cx: 224, cy: 74, r: 8 }), 'X');
+  for (const [side, cx] of [['l', 110], ['r', 190]]) {
+    el('circle', { class: 'well', cx, cy: 104, r: 20 }, g);
+    el('polyline', { id: `trail-${side}`, class: 'trail' }, g);
+    el('circle', { id: `stick-${side}`, class: 'stick', cx, cy: 104, r: 6 }, g);
+    const [v, h] = side === 'l' ? ['SHO', 'BASE'] : ['ELB', 'ROT'];
+    el('text', { x: cx, y: 78, class: 'axis' }, g).textContent = `▲ ${v}`;
+    el('text', { x: cx + 33, y: 104, class: 'axis' }, g).textContent = `${h} ▶`;
+  }
+  el('text', { id: 'pad-msg', x: 150, y: 140 }, pad);
+})();
+
+function drawSticks(dt) {
+  for (const [side, cx, kx, ky] of [['l', 110, 'lx', 'ly'], ['r', 190, 'rx', 'ry']]) {
+    const x = cx + sticks[kx] * 14, y = 104 - sticks[ky] * 14;
+    setCircle(`stick-${side}`, [x, y]);
+    const t = trails[side];
+    t.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    if (t.length > 14) t.shift();
+    $(`trail-${side}`).setAttribute('points', t.join(' '));
+  }
+}
+
+function renderPad() {
+  const p = S ? S.pad : null;
+  const live = p && p.connected && p.ready;
+  $('pad-body').style.opacity = live ? 1 : .25;
+  const msg = $('pad-msg');
+  msg.textContent = !p || !p.connected ? 'NO PAD' : (!p.ready ? 'CENTER STICKS' : '');
+  msg.setAttribute('class', p && p.connected && !p.ready ? 'wait' : '');
+  for (const [name, [shape, text]] of Object.entries(padButtons)) {
+    const on = !!(live && p.buttons[name]);
+    shape.classList.toggle('on', on);
+    text.classList.toggle('on', on);
+  }
+  $('dpad').classList.toggle('on', !!(live && (p.dpad[0] || p.dpad[1])));
+
+  const action = S && S.action;
+  ACTIONS.forEach((_, i) => {
+    const v = action ? Math.max(-1, Math.min(1, action[i])) : 0;
+    const box = $('actions').children[i];
+    const fill = box.querySelector('.fill');
+    fill.style.left = `${50 + Math.min(0, v) * 50}%`;
+    fill.style.width = `${Math.abs(v) * 50}%`;
+    box.classList.toggle('on', v !== 0);
+  });
+
+  $('pad-dot').className = 'dot' + (live ? ' live' : p && p.connected ? ' wait' : '');
+  $('pad-name').textContent = p && p.connected ? (p.name || 'PAD').toUpperCase() : 'NO PAD';
+}
+ACTIONS.forEach(name => {
+  const d = document.createElement('div');
+  d.className = 'act';
+  d.innerHTML = `<div class="bar"><div class="fill"></div></div>${name}`;
+  $('actions').appendChild(d);
+});
+
+// ---- Header, prompt, gripper ----------------------------------------------------------
+function lost() { return !S || performance.now() - lastMsgAt > STALE_S * 1000; }
+
+function renderStatus() {
+  const isLost = lost();
+  document.body.classList.toggle('lost', isLost && booted);
+  $('link-lost').hidden = !(isLost && booted);
+  $('link-lost-detail').textContent = S ? `no state for ${((performance.now() - lastMsgAt) / 1000).toFixed(0)}s · is main.py running?` : 'waiting for main.py';
+  $('link').textContent = isLost ? 'LINK LOST' : 'ONLINE';
+  $('link').className = isLost ? '' : 'ok';
+
+  let mode = 'IDLE';
+  if (!S || isLost) mode = '—';
+  else if (S.calibrating !== null) mode = 'CALIBRATING';
+  else if (S.homing) mode = 'HOMING';
+  else if (S.action) mode = 'DRIVING';
+  $('mode').textContent = mode;
+  $('mode').className = mode.toLowerCase();
+}
+
+function renderPrompt() {
+  const bar = $('prompt'), text = $('prompt-text');
+  let msg = null, kind = '';
+  if (lastError) { msg = lastError; kind = 'error'; }
+  else if (S && S.awaiting_confirm) { msg = 'Far from the old zero — press START again to confirm, or CANCEL'; kind = 'confirm'; }
+  else if (S && S.calibrating !== null) { msg = S.message || `${JOINTS[S.calibrating]}: calibrating`; }
+  else if (flash && performance.now() < flash.until) { msg = flash.text; kind = flash.kind; }
+  bar.hidden = msg === null;
+  bar.className = 'panel ' + kind;
+  if (msg !== null) text.textContent = msg.toUpperCase();
+  $('cancel').hidden = !(S && S.calibrating !== null);
+}
+
+function renderGripper() {
+  const g = S && S.gripper;
+  $('gripper-pos').textContent = g ? g.position : '—';
+  $('gripper-state').textContent = g ? (g.homed ? 'HOMED' : 'NOT HOMED · LOCKED') : 'NOT CONNECTED';
+  $('home-gripper').disabled = lost() || busy || !g || (S && S.calibrating !== null);
+}
+
+function render() {
+  renderStatus();
+  for (let j = 0; j < JOINTS.length; j++) renderGauge(j);
+  renderPad();
+  renderPrompt();
+  renderGripper();
+}
+
+// ---- Incoming state ------------------------------------------------------------------
+function onState(s) {
+  const first = S === null;
+  // A calibration that ended with a message (saved, cancelled): show it briefly
+  if (s.message && s.message !== prevMessage && s.calibrating === null) {
+    const saved = s.message === SAVED;
+    flash = { text: s.message, kind: saved ? 'saved' : '', until: performance.now() + 2500, joint: saved ? prevCalibrating : null };
+  }
+  prevMessage = s.message;
+  prevCalibrating = s.calibrating;
+  S = s;
+  lastMsgAt = performance.now();
+  msgCount++;
+  if (first) {
+    // Start the drawing at the real pose instead of easing up from zero
+    for (let j = 0; j < 5; j++) shown[j] = target(j);
+  }
+  render();
+}
+
+function target(j) {
+  if (!S) return 0;
+  if (S.joint_pos[j] !== null) return S.joint_pos[j];
+  return S.limits[j] ? S.limits[j].home : 0;
+}
+
+const source = new EventSource('/api/stream');
+source.onmessage = e => onState(JSON.parse(e.data));
+
+setInterval(() => { $('rate').textContent = msgCount; msgCount = 0; }, 1000);
+setInterval(render, 250);  // keeps LINK LOST and flashes current when no state arrives
+
+// ---- Commands ---------------------------------------------------------------------------
+async function command(url) {
+  busy = true;
+  lastError = null;
+  render();
+  try {
+    const r = await fetch(url, { method: 'POST' });
+    const body = await r.json();
+    if (!body.ok) lastError = body.error;
+  } catch (e) {
+    lastError = 'dashboard not reachable';
+  }
+  busy = false;
+  render();
+}
+$('cancel').onclick = () => command('/api/cancel');
+$('home-gripper').onclick = () => command('/api/home_gripper');
+
+// ---- Animation -----------------------------------------------------------------------------
+let lastFrame = performance.now();
+function frame(now) {
+  const dt = now - lastFrame;
+  lastFrame = now;
+  const k = reducedMotion ? 1 : 1 - Math.exp(-dt / SMOOTH_MS);
+  for (let j = 0; j < 5; j++) shown[j] += (target(j) - shown[j]) * k;
+  const p = S && S.pad && S.pad.connected && S.pad.ready ? S.pad : null;
+  for (const [key, field] of [['lx', 'left_x'], ['ly', 'left_y'], ['rx', 'right_x'], ['ry', 'right_y']]) {
+    sticks[key] += ((p ? p[field] : 0) - sticks[key]) * k;
+  }
+  drawArm();
+  for (let j = 0; j < 5; j++) drawNeedle(j);
+  drawSticks(dt);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---- Camera placeholder ------------------------------------------------------------------
+const noise = $('noise').getContext('2d');
+function drawNoise() {
+  if (!$('camera').hidden) return;
+  const img = noise.createImageData(160, 90);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.random() * 255;
+    img.data[i] = v * .5; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 255;
+  }
+  noise.putImageData(img, 0, 0);
+}
+drawNoise();
+if (!reducedMotion) setInterval(drawNoise, 90);
+function tick() { $('clock').textContent = new Date().toLocaleTimeString([], { hour12: false }) + ' · REC —'; }
+tick(); setInterval(tick, 1000);
+
+// ---- Boot sequence -------------------------------------------------------------------------
+(function boot() {
+  const box = $('boot');
+  if (reducedMotion) { box.remove(); return; }
+  const lines = [
+    () => 'MARTY v1 // ARM CONTROL',
+    () => 'LINK TO MAIN.PY ........ ' + (S ? 'OK' : 'WAITING'),
+    () => 'ENCODERS ................ ' + (S ? `${S.encoders_ok.filter(Boolean).length}/5` : '—'),
+    () => 'GAMEPAD ................. ' + (S && S.pad.connected ? (S.pad.name || 'OK').toUpperCase() : 'NONE'),
+    () => 'GRIPPER ................. ' + (S && S.gripper ? 'OK' : 'NONE'),
+    () => '> SYSTEMS ONLINE',
+  ];
+  let i = 0;
+  const step = () => {
+    if (i < lines.length) {
+      $('boot-text').textContent += lines[i++]() + '\n';
+      setTimeout(step, 230);
+    } else {
+      setTimeout(() => { box.classList.add('done'); booted = true; render(); }, 350);
+      setTimeout(() => box.remove(), 1000);
+    }
+  };
+  setTimeout(step, 150);
+})();
