@@ -2,7 +2,6 @@
 // the arm, gauge needles and sticks ease toward it every animation frame.
 
 // ---- Tuning: change these to match the real arm ----------------------------
-const LINK = { upper: 100, fore: 104, hand: 64 };  // proportions measured off the photo of the arm
 const ELBOW_STRAIGHT_DEG = 141;  // elbow reading if the arm were straight (0 = rest, folded; max 137.4)
 const DRAW_SIGN = [1, 1, 1, -1, 1];  // flip a joint that draws mirrored vs. the real arm
 const STALE_S = 2;     // no state for this long = link lost
@@ -40,40 +39,65 @@ const sticks = { lx: 0, ly: 0, rx: 0, ry: 0 };
 const trails = { l: [], r: [] };
 
 // ---- Arm drawing ---------------------------------------------------------------
-// Side view as in Robert's photo (2026-12-01): turntable base, low shoulder,
-// upper arm leaning back at rest, forearm folded forward and down, the wrist
-// block (tilt + rotate + gripper) hanging below.
+// Drawn from Robert's photo (2026-12-01). Each part is an SVG group in its own
+// frame, pointing "up" (-y) from its joint, nested so that rotating a joint
+// carries everything beyond it: base > upper arm > forearm > wrist block.
 const arm = $('arm');
-const PIVOT = [-30, -74];
-const BASE = { width: 70, top: -58 };  // turntable
+const PIVOT = [-20, -70];  // shoulder axis
+const LEN = { upper: 100, fore: 104, hand: 64 };  // proportions off the photo
+let gripOpen = 0.5;  // eased 0 (closed)..1 (open)
+
+function part(parent, tag, attrs) { return el(tag, attrs, parent); }
 (function buildArm() {
   const grid = el('g', { class: 'grid' }, arm);
-  for (let x = -240; x <= 240; x += 40) el('line', { x1: x, y1: -340, x2: x, y2: 0 }, grid);
-  for (let y = -320; y <= 0; y += 40) el('line', { x1: -260, y1: y, x2: 260, y2: y }, grid);
-  el('line', { class: 'floor', x1: -260, y1: 0, x2: 260, y2: 0 }, arm);
-  // turntable + shoulder yoke
-  el('rect', { class: 'pedestal', x: PIVOT[0] - BASE.width / 2, y: BASE.top, width: BASE.width, height: -BASE.top, rx: 6 }, arm);
-  el('line', { class: 'pedestal-line', x1: PIVOT[0] - BASE.width / 2, y1: BASE.top + 10, x2: PIVOT[0] + BASE.width / 2, y2: BASE.top + 10 }, arm);
-  el('path', { class: 'pedestal', d: `M${PIVOT[0] - 16} ${BASE.top} L${PIVOT[0] - 12} ${PIVOT[1]} A12 12 0 0 1 ${PIVOT[0] + 12} ${PIVOT[1]} L${PIVOT[0] + 16} ${BASE.top} Z` }, arm);
-  for (const [id, w] of [['upper', 22], ['fore', 18], ['hand', 24]]) {
-    el('line', { id: `b-${id}`, class: `body ${id}`, 'stroke-width': w }, arm);  // dark body
-    el('line', { id: `l-${id}`, class: 'link' }, arm);                           // bright spine
-  }
-  el('line', { id: 'jaw-a', class: 'jaw' }, arm);
-  el('line', { id: 'jaw-b', class: 'jaw' }, arm);
-  el('circle', { id: 'j-shoulder', class: 'joint', r: 9 }, arm);
-  el('circle', { id: 'j-elbow', class: 'joint pulley', r: 15 }, arm);  // big pulley
-  el('circle', { id: 'j-wrist', class: 'joint pulley', r: 9 }, arm);
-  el('circle', { id: 'roll', class: 'roll', r: 9 }, arm);
-  el('line', { id: 'roll-tick', class: 'roll-tick' }, arm);
+  for (let x = -240; x <= 240; x += 40) el('line', { x1: x, y1: -330, x2: x, y2: 0 }, grid);
+  for (let y = -320; y <= 0; y += 40) el('line', { x1: -240, y1: y, x2: 240, y2: y }, grid);
+  el('line', { class: 'floor', x1: -240, y1: 0, x2: 240, y2: 0 }, arm);
+
+  // Base: electronics box, turntable, shoulder housing, shoulder motor
+  const [px, py] = PIVOT;
+  part(arm, 'rect', { class: 'base', x: px - 104, y: -24, width: 54, height: 24, rx: 2 });
+  part(arm, 'rect', { class: 'base', x: px - 40, y: -38, width: 80, height: 38, rx: 6 });
+  part(arm, 'line', { class: 'rim', x1: px - 40, y1: -28, x2: px + 40, y2: -28 });
+  part(arm, 'path', { class: 'base', d: `M${px - 20} -38 L${px - 15} ${py} A15 15 0 0 1 ${px + 15} ${py} L${px + 20} -38 Z` });
+  part(arm, 'rect', { class: 'motor', x: px - 6, y: -36, width: 22, height: 22, rx: 2 });
+  part(arm, 'circle', { class: 'hub', cx: px + 5, cy: -25, r: 4 });
+
+  // Upper arm: truss with the belt up to the elbow pulley
+  const up = el('g', { id: 'g-upper' }, arm);
+  part(up, 'path', { id: 'p-upper', class: 'part', d: 'M-12 0 L-12 -100 A12 12 0 0 1 12 -100 L12 0 A12 12 0 0 1 -12 0 Z' });
+  const zig = [];
+  for (let i = 0, y = -12; y >= -88; i++, y -= 12.5) zig.push(`${i % 2 ? 7 : -7},${y}`);
+  part(up, 'polyline', { class: 'truss', points: zig.join(' ') });
+  part(up, 'line', { class: 'belt', x1: -5, y1: -6, x2: -14, y2: -100 });
+  part(up, 'line', { class: 'belt', x1: 5, y1: -6, x2: 14, y2: -100 });
+  part(up, 'circle', { class: 'hub', cx: 0, cy: -6, r: 5 });
+  part(up, 'circle', { class: 'joint', cx: 0, cy: 0, r: 7 });
+
+  // Forearm: rounded slab, belt from the elbow pulley to the wrist pulley
+  const fore = el('g', { id: 'g-fore' }, up);
+  part(fore, 'path', { id: 'p-fore', class: 'part', d: 'M15 0 A15 15 0 0 1 -15 0 L-11 -104 A11 11 0 0 1 11 -104 Z' });
+  part(fore, 'line', { class: 'belt', x1: -14, y1: 0, x2: -8, y2: -104 });
+  part(fore, 'line', { class: 'belt', x1: 14, y1: 0, x2: 8, y2: -104 });
+  part(fore, 'circle', { class: 'hub', cx: 0, cy: -50, r: 6 });
+  part(fore, 'circle', { class: 'pulley', cx: 0, cy: 0, r: 14 });
+  part(fore, 'circle', { class: 'hubcap', cx: 0, cy: 0, r: 3.5 });
+  part(fore, 'circle', { class: 'pulley', cx: 0, cy: -104, r: 8 });
+
+  // Wrist block: tilt housing, rotate unit (with a roll dial), gripper
+  const hand = el('g', { id: 'g-hand' }, fore);
+  part(hand, 'rect', { id: 'p-tilt', class: 'part', x: -15, y: -30, width: 30, height: 22, rx: 3 });
+  part(hand, 'rect', { id: 'p-rot', class: 'part', x: -13, y: -48, width: 26, height: 18, rx: 2 });
+  const roll = el('g', { id: 'g-roll', transform: 'translate(0 -39)' }, hand);
+  part(roll, 'circle', { id: 'roll', class: 'roll', r: 6 });
+  part(roll, 'line', { id: 'roll-tick', class: 'roll-tick', x1: 0, y1: 0, x2: 0, y2: -6 });
+  part(hand, 'rect', { class: 'part plate', x: -13, y: -52, width: 26, height: 4 });
+  part(hand, 'rect', { id: 'jaw-l', class: 'jaw', y: -LEN.hand, width: 5, height: 13, rx: 1 });
+  part(hand, 'rect', { id: 'jaw-r', class: 'jaw', y: -LEN.hand, width: 5, height: 13, rx: 1 });
+
   for (const id of ['tag-1', 'tag-2', 'tag-3', 'tag-4']) el('text', { id, class: 'tag' }, arm);
 })();
 
-function setLine(id, a, b) {
-  const l = $(id);
-  l.setAttribute('x1', a[0].toFixed(1)); l.setAttribute('y1', a[1].toFixed(1));
-  l.setAttribute('x2', b[0].toFixed(1)); l.setAttribute('y2', b[1].toFixed(1));
-}
 function setCircle(id, p) { $(id).setAttribute('cx', p[0].toFixed(1)); $(id).setAttribute('cy', p[1].toFixed(1)); }
 function setTag(j, p, dx, dy, prefix = '') {
   const t = $(`tag-${j}`);
@@ -83,42 +107,44 @@ function setTag(j, p, dx, dy, prefix = '') {
   t.textContent = prefix + (live ? `${shown[j].toFixed(1)}°` : (S && !S.limits[j] ? 'NOT ZEROED' : 'NO READING'));
   t.classList.toggle('blind', !live);
 }
+const rot = (id, x, y, deg) => $(id).setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${deg.toFixed(2)})`);
 
 function drawArm() {
   const a1 = DRAW_SIGN[1] * shown[1];
-  const a2 = a1 + DRAW_SIGN[2] * (ELBOW_STRAIGHT_DEG - shown[2]);  // folds as the reading drops toward rest
-  const a3 = a2 + DRAW_SIGN[3] * shown[3];
-  const elbow = polar(...PIVOT, LINK.upper, a1);
-  const wrist = polar(...elbow, LINK.fore, a2);
-  const tip = polar(...wrist, LINK.hand, a3);
-  const rollAt = polar(...wrist, LINK.hand * 0.55, a3);
-  for (const [id, a, b] of [['upper', PIVOT, elbow], ['fore', elbow, wrist], ['hand', wrist, tip]]) {
-    setLine(`b-${id}`, a, b);
-    setLine(`l-${id}`, a, b);
-  }
-  setLine('jaw-a', tip, polar(...tip, 16, a3 - 22));
-  setLine('jaw-b', tip, polar(...tip, 16, a3 + 22));
-  setCircle('j-shoulder', PIVOT); setCircle('j-elbow', elbow); setCircle('j-wrist', wrist); setCircle('roll', rollAt);
-  setLine('roll-tick', rollAt, polar(...rollAt, 9, a3 + DRAW_SIGN[4] * shown[4]));
-  // Tags sit on the outside of the bend: left of anything leaning left, right otherwise
-  const side = p => (p[0] < PIVOT[0] ? -1 : 1);
-  setTag(1, PIVOT, -44, 24);
-  setTag(2, elbow, side(elbow) * 22, -14);
-  setTag(3, wrist, side(wrist) * 18, -10);
-  setTag(4, rollAt, side(rollAt) * 18, 4, 'ROT ');
+  const bend = DRAW_SIGN[2] * (ELBOW_STRAIGHT_DEG - shown[2]);  // folds as the reading drops toward rest
+  const tilt = DRAW_SIGN[3] * shown[3];
+  rot('g-upper', PIVOT[0], PIVOT[1], a1);
+  rot('g-fore', 0, -LEN.upper, bend);
+  rot('g-hand', 0, -LEN.fore, tilt);
+  rot('g-roll', 0, -39, DRAW_SIGN[4] * shown[4]);
+  const gap = 1 + 9 * gripOpen;
+  $('jaw-l').setAttribute('x', (-gap - 5).toFixed(1));
+  $('jaw-r').setAttribute('x', gap.toFixed(1));
 
-  const parts = { 1: 'upper', 2: 'fore', 3: 'hand' };
-  for (const [j, id] of Object.entries(parts)) {
-    for (const l of [$(`l-${id}`), $(`b-${id}`)]) {
-      l.classList.toggle('blind', !S || S.joint_pos[j] === null);
-      l.classList.toggle('cal', !!S && S.calibrating === +j);
+  // Tags in world space, on the outside of each joint
+  const a2 = a1 + bend, a3 = a2 + tilt;
+  const elbow = polar(...PIVOT, LEN.upper, a1);
+  const wrist = polar(...elbow, LEN.fore, a2);
+  const rollAt = polar(...wrist, 39, a3);
+  const side = p => (p[0] < PIVOT[0] ? -1 : 1);
+  setTag(1, PIVOT, -48, 22);
+  setTag(2, elbow, side(elbow) * 24, -16);
+  setTag(3, wrist, side(wrist) * 22, -6);
+  setTag(4, rollAt, side(rollAt) * 22, 4, 'ROT ');
+
+  const parts = { 1: ['p-upper'], 2: ['p-fore'], 3: ['p-tilt'], 4: ['p-rot', 'roll', 'roll-tick'] };
+  for (const [j, ids] of Object.entries(parts)) {
+    for (const id of ids) {
+      $(id).classList.toggle('blind', !S || S.joint_pos[j] === null);
+      $(id).classList.toggle('cal', !!S && S.calibrating === +j);
     }
   }
-  const rollLive = S && S.joint_pos[4] !== null;
-  for (const id of ['roll', 'roll-tick']) {
-    $(id).classList.toggle('blind', !rollLive);
-    $(id).classList.toggle('cal', !!S && S.calibrating === 4);
-  }
+}
+
+function gripTarget() {
+  const g = S && S.gripper;
+  if (!g || g.open === null || g.open === g.closed) return 0.5;
+  return Math.max(0, Math.min(1, (g.position - g.closed) / (g.open - g.closed)));
 }
 
 // ---- Gauges ----------------------------------------------------------------------
@@ -145,7 +171,7 @@ const gauges = JOINTS.map((name, j) => {
   const sub = document.createElement('div'); sub.className = 'small'; box.appendChild(sub);
   const btn = document.createElement('button'); btn.textContent = 'CALIBRATE'; box.appendChild(btn);
   btn.onclick = () => command(`/api/calibrate/${j}`);
-  $('gauges').appendChild(box);
+  $('gauges').insertBefore(box, $('gripper-panel'));
   return { box, svg, parts, value, sub, btn };
 });
 
@@ -283,7 +309,7 @@ function renderStatus() {
   $('link').className = isLost ? '' : 'ok';
 
   let mode = 'IDLE';
-  if (homingGripper) mode = 'HOMING GRIPPER';
+  if (homingGripper) mode = 'GRIPPER CAL';
   else if (!S || isLost) mode = '—';
   else if (S.calibrating !== null) mode = 'CALIBRATING';
   else if (S.homing) mode = 'HOMING';
@@ -295,7 +321,7 @@ function renderStatus() {
 function renderPrompt() {
   const bar = $('prompt'), text = $('prompt-text');
   let msg = null, kind = '';
-  if (homingGripper) { msg = 'Homing gripper — arm paused until it finishes'; }
+  if (homingGripper) { msg = 'Calibrating gripper — arm paused until it finishes'; }
   else if (lastError) { msg = lastError; kind = 'error'; }
   else if (S && S.awaiting_confirm) { msg = 'Far from the old zero — press START again to confirm, or CANCEL'; kind = 'confirm'; }
   else if (S && S.calibrating !== null) { msg = S.message || `${JOINTS[S.calibrating]}: calibrating`; }
@@ -306,10 +332,23 @@ function renderPrompt() {
   $('cancel').hidden = !(S && S.calibrating !== null);
 }
 
+const gripMeter = $('grip-meter');
+el('line', { class: 'rail', x1: 10, y1: 44, x2: 110, y2: 44 }, gripMeter);
+el('rect', { id: 'gm-l', class: 'jaw-l', y: 18, width: 10, height: 30, rx: 2 }, gripMeter);
+el('rect', { id: 'gm-r', class: 'jaw-r', y: 18, width: 10, height: 30, rx: 2 }, gripMeter);
+function drawGripMeter() {
+  const gap = 4 + 40 * gripOpen;
+  $('gm-l').setAttribute('x', (60 - gap - 10).toFixed(1));
+  $('gm-r').setAttribute('x', (60 + gap).toFixed(1));
+  const g = S && S.gripper;
+  if (g && g.homed) $('gripper-pos').textContent = `${Math.round(gripOpen * 100)}%`;
+}
+
 function renderGripper() {
   const g = S && S.gripper;
-  $('gripper-pos').textContent = g ? g.position : '—';
-  $('gripper-state').textContent = g ? (g.homed ? 'HOMED' : 'NOT HOMED · LOCKED') : 'NOT CONNECTED';
+  $('gripper-panel').classList.toggle('off', !g || !g.homed);
+  if (!g || !g.homed) $('gripper-pos').textContent = '—';
+  $('gripper-state').textContent = g ? (g.homed ? `OPEN · ${g.position}` : 'NOT CALIBRATED · LOCKED') : 'NOT CONNECTED';
   $('home-gripper').disabled = lost() || busy || !g || (S && S.calibrating !== null);
 }
 
@@ -381,6 +420,7 @@ function frame(now) {
   lastFrame = now;
   const k = reducedMotion ? 1 : 1 - Math.exp(-dt / SMOOTH_MS);
   for (let j = 0; j < 5; j++) shown[j] += (target(j) - shown[j]) * k;
+  gripOpen += (gripTarget() - gripOpen) * k;
   const p = S && S.pad && S.pad.connected && S.pad.ready ? S.pad : null;
   for (const [key, field] of [['lx', 'left_x'], ['ly', 'left_y'], ['rx', 'right_x'], ['ry', 'right_y']]) {
     sticks[key] += ((p ? p[field] : 0) - sticks[key]) * k;
@@ -388,6 +428,7 @@ function frame(now) {
   drawArm();
   for (let j = 0; j < 5; j++) drawNeedle(j);
   drawSticks(dt);
+  drawGripMeter();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

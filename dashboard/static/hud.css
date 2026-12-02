@@ -47,10 +47,12 @@ header { display: flex; align-items: center; gap: 28px; padding: 8px 14px; lette
 .dot.wait { background: var(--amber); box-shadow: 0 0 6px var(--amber); animation: blink 1s steps(2) infinite; }
 .rate { color: var(--dim); min-width: 60px; text-align: right; font-variant-numeric: tabular-nums; }
 
-/* Main grid */
-main { flex: 1; display: grid; grid-template-columns: 1.5fr 1fr; grid-template-rows: minmax(260px, 1fr) auto auto; gap: 10px; }
-#prompt { grid-column: 1 / 3; }
-#bottom { grid-column: 1 / 3; display: grid; grid-template-columns: 5fr 3.2fr 1.1fr; gap: 10px; }
+/* Main grid: camera and gauges left; arm and controller right */
+main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-height: 0; }
+.col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+#camera-panel { flex: 1; min-height: 220px; }
+#arm-panel { flex: 1.1; min-height: 280px; }
+#controller-panel { flex: 1; min-height: 280px; }
 
 /* Camera */
 #camera-panel { overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0; }
@@ -68,25 +70,26 @@ main { flex: 1; display: grid; grid-template-columns: 1.5fr 1fr; grid-template-r
 #arm { width: 100%; height: 100%; }
 #arm .floor { stroke: var(--line); }
 #arm .grid line { stroke: #0e2630; }
-#arm .body { stroke: #0c2a35; stroke-linecap: round; }
-#arm .body.hand { stroke-linecap: butt; }
-#arm .body.cal { stroke: #3a3010; }
-#arm .body.blind { stroke: #0a1a20; stroke-dasharray: 6 6; }
-#arm .link { stroke: var(--cyan); stroke-width: 3; stroke-linecap: round; filter: drop-shadow(0 0 4px var(--cyan)); }
-#arm .link.blind { stroke: var(--dim); stroke-dasharray: 4 7; filter: none; }
-#arm .link.cal { stroke: var(--amber); filter: drop-shadow(0 0 6px var(--amber)); animation: pulse 1s ease-in-out infinite; }
-#arm .joint { fill: var(--bg); stroke: var(--amber); stroke-width: 2.5; }
-#arm .joint.pulley { stroke: var(--green); fill: #08241a; filter: drop-shadow(0 0 4px var(--green)); }
+#arm .base { fill: #0b1b22; stroke: var(--line); stroke-width: 1.5; }
+#arm .rim { stroke: var(--line); }
+#arm .motor { fill: #10242c; stroke: #2d7486; }
+#arm .part { fill: #0c2a35; stroke: var(--cyan); stroke-width: 1.6; filter: drop-shadow(0 0 3px var(--cyan)); }
+#arm .part.blind { stroke: var(--dim); stroke-dasharray: 5 4; filter: none; }
+#arm .part.cal { stroke: var(--amber); fill: #2a2408; filter: drop-shadow(0 0 6px var(--amber)); animation: pulse 1s ease-in-out infinite; }
+#arm .truss { fill: none; stroke: #2d7486; stroke-width: 1.2; }
+#arm .belt { stroke: #050b0e; stroke-width: 2; }
+#arm .hub { fill: #8aa3ab; stroke: #3d5560; }
+#arm .hubcap { fill: #c9d6da; }
+#arm .pulley { fill: #0f3a24; stroke: var(--green); stroke-width: 1.8; filter: drop-shadow(0 0 4px var(--green)); }
+#arm .joint { fill: var(--bg); stroke: var(--amber); stroke-width: 2; }
+#arm .jaw { fill: var(--white); filter: drop-shadow(0 0 3px var(--cyan)); }
+#arm .roll { fill: var(--bg); stroke: var(--cyan); stroke-width: 1.5; }
+#arm .roll.blind { stroke: var(--dim); stroke-dasharray: 2 2; }
+#arm .roll.cal { stroke: var(--amber); }
+#arm .roll-tick { stroke: var(--white); stroke-width: 2; stroke-linecap: round; }
+#arm .roll-tick.blind { stroke: var(--dim); }
 #arm .tag { fill: var(--amber); font-size: 12px; }
 #arm .tag.blind { fill: var(--dim); }
-#arm .pedestal { fill: #0c1d25; stroke: var(--line); }
-#arm .pedestal-line { stroke: var(--line); }
-#arm .jaw { stroke: var(--white); stroke-width: 4; stroke-linecap: round; }
-#arm .roll { fill: var(--bg); stroke: var(--cyan); stroke-width: 2; filter: drop-shadow(0 0 4px var(--cyan)); }
-#arm .roll-tick { stroke: var(--white); stroke-width: 2.5; stroke-linecap: round; }
-#arm .roll.blind { stroke: var(--dim); stroke-dasharray: 3 3; filter: none; }
-#arm .roll-tick.blind { stroke: var(--dim); }
-#arm .roll.cal { stroke: var(--amber); }
 
 /* Prompt bar */
 #prompt { display: flex; align-items: center; gap: 16px; border-color: var(--amber); box-shadow: inset 0 0 18px #ffd23f22; }
@@ -100,7 +103,7 @@ main { flex: 1; display: grid; grid-template-columns: 1.5fr 1fr; grid-template-r
 #prompt button { border-color: var(--amber); color: var(--amber); }
 
 /* Gauges */
-#gauges { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+#gauges { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
 .gauge { display: flex; flex-direction: column; align-items: center; padding-top: 22px; text-align: center; }
 .gauge svg { width: 100%; max-width: 150px; height: 92px; }
 .gauge .arc { fill: none; stroke: #123540; stroke-width: 6; }
@@ -117,7 +120,7 @@ main { flex: 1; display: grid; grid-template-columns: 1.5fr 1fr; grid-template-r
 
 /* Controller */
 #controller-panel { display: flex; flex-direction: column; padding-top: 22px; }
-#pad { width: 100%; height: 150px; }
+#pad { width: 100%; flex: 1; min-height: 0; }
 #pad .body { fill: #0a1820; stroke: var(--line); stroke-width: 1.5; }
 #pad .well { fill: #05090d; stroke: #2d7486; }
 #pad .stick { fill: var(--cyan); filter: drop-shadow(0 0 5px var(--cyan)); }
@@ -131,14 +134,18 @@ main { flex: 1; display: grid; grid-template-columns: 1.5fr 1fr; grid-template-r
 #pad-msg { fill: var(--red); font-size: 14px; letter-spacing: .2em; }
 #pad-msg.wait { fill: var(--amber); animation: blink 1s steps(2) infinite; }
 #actions { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 4px; }
-.act { text-align: center; font-size: 9px; color: var(--dim); letter-spacing: .1em; }
-.act .bar { position: relative; height: 6px; background: #123540; margin-bottom: 3px; }
+.act { text-align: center; font-size: 10px; color: var(--dim); letter-spacing: .1em; }
+.act .bar { position: relative; height: 8px; background: #123540; margin-bottom: 3px; }
 .act .bar::after { content: ''; position: absolute; left: 50%; top: -2px; width: 1px; height: 10px; background: var(--dim); }
 .act .fill { position: absolute; top: 0; height: 100%; background: var(--green); box-shadow: 0 0 6px var(--green); }
 .act.on { color: var(--green); }
 
 /* Gripper */
-#gripper-panel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding-top: 22px; text-align: center; }
+#grip-meter { width: 100%; max-width: 150px; height: 70px; }
+#grip-meter .jaw-l, #grip-meter .jaw-r { fill: #0c2a35; stroke: var(--cyan); stroke-width: 1.5; filter: drop-shadow(0 0 3px var(--cyan)); }
+#grip-meter .rail { stroke: var(--line); stroke-width: 2; }
+#grip-meter text { fill: var(--dim); font-size: 8px; text-anchor: middle; }
+#gripper-panel.off #grip-meter { opacity: .3; }
 
 /* Overlays */
 #scanlines { pointer-events: none; position: fixed; inset: 0; z-index: 50;
@@ -157,11 +164,7 @@ main { flex: 1; display: grid; grid-template-columns: 1.5fr 1fr; grid-template-r
 @keyframes flicker { 0%, 96%, 100% { opacity: 1; } 97% { opacity: .55; } 98% { opacity: .9; } 99% { opacity: .6; } }
 
 @media (max-width: 1100px) {
-  main { grid-template-columns: 1fr; grid-template-rows: auto; }
-  #camera-panel { min-height: 220px; }
-  #arm-panel { min-height: 280px; }
-  #prompt, #bottom { grid-column: 1; }
-  #bottom { grid-template-columns: 1fr; }
+  main { grid-template-columns: 1fr; }
   #gauges { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
 }
 
