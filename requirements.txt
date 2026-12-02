@@ -4,3 +4,5 @@ pygame
 pyzmq
 flask
 pygame-controllers @ git+https://github.com/bobcowher/pygame-controllers@v0.1.0
+linuxpy
+Pillow

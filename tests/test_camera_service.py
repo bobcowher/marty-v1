@@ -1,0 +1,53 @@
+import time
+
+import zmq
+
+from camera.client import CameraClient
+from camera.service import CameraPublisher, run
+
+
+class Recorder:
+    def __init__(self):
+        self.frames = []
+
+    def publish(self, frame):
+        self.frames.append(frame)
+
+
+def fake_source(n, fail_first=0):
+    """open_source() that raises OSError fail_first times, then yields n frames."""
+    calls = {'n': 0}
+
+    def open_source():
+        calls['n'] += 1
+        if calls['n'] <= fail_first:
+            raise OSError("No such device")
+        return ((b'\xff\xd8jpeg%d' % i, 640, 480) for i in range(n))
+    return open_source
+
+
+def test_run_publishes_frames_with_increasing_seq_and_time():
+    rec = Recorder()
+    ticks = iter(range(100))
+    run(fake_source(3), rec, sleep=lambda s: None, clock=lambda: next(ticks) / 30, max_frames=3)
+    assert [f.seq for f in rec.frames] == [0, 1, 2]
+    assert rec.frames[0].t < rec.frames[1].t < rec.frames[2].t
+    assert (rec.frames[0].width, rec.frames[0].height) == (640, 480)
+    assert rec.frames[2].jpeg == b'\xff\xd8jpeg2'
+
+
+def test_run_retries_when_camera_missing():
+    rec, slept = Recorder(), []
+    run(fake_source(2, fail_first=2), rec, sleep=slept.append, max_frames=2)
+    assert slept == [2.0, 2.0]
+    assert [f.seq for f in rec.frames] == [0, 1]
+
+
+def test_publish_never_blocks_on_a_stuck_subscriber():
+    pub = CameraPublisher(port=0)
+    stuck = CameraClient(pub.addr)  # connected, never reads
+    time.sleep(0.2)
+    start = time.monotonic()
+    run(fake_source(100), pub, sleep=lambda s: None, max_frames=100)
+    assert time.monotonic() - start < 1.0
+    stuck.close()
