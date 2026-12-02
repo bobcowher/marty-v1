@@ -9,13 +9,34 @@ import math
 import zmq
 
 from core.calibration import JOINT_NAMES
+from core.robot import LIMIT_SLOW_DEG
 
 STATE_PORT = 5557
 COMMAND_PORT = 5558
 
 
-def state(arm, calibration):
-    """Everything the dashboard shows, JSON-serializable (None where unknown)."""
+def pad_info(pad_state, name):
+    """The pad as the dashboard shows it; just connected/name when unplugged."""
+    if pad_state is None or not pad_state.connected:
+        return {'connected': False, 'name': None}
+    return {
+        'connected': True,
+        'ready': pad_state.ready,
+        'name': name,
+        'left_x': round(pad_state.left_x, 2),
+        'left_y': round(pad_state.left_y, 2),
+        'right_x': round(pad_state.right_x, 2),
+        'right_y': round(pad_state.right_y, 2),
+        'buttons': dict(pad_state.buttons),
+        'dpad': list(pad_state.dpad),
+    }
+
+
+def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=False):
+    """Everything the dashboard shows, JSON-serializable (None where unknown).
+
+    action is what main.py sent the arm this loop (sticks or homing), None when idle.
+    """
     pos = arm.joint_pos()
     cal = arm.calibration
     gripper = None
@@ -24,13 +45,17 @@ def state(arm, calibration):
     return {
         'joint_pos': [None if math.isnan(p) else round(p, 1) for p in pos],
         'zeros': [cal[j]['zero_raw'] if j in cal else None for j in range(len(JOINT_NAMES))],
-        'limits': [{'min': cal[j]['min_limit'], 'max': cal[j]['max_limit'], 'home': cal[j]['home']}
+        'limits': [{'min': cal[j]['min_limit'], 'max': cal[j]['max_limit'], 'home': cal[j]['home'],
+                    'slow': LIMIT_SLOW_DEG[j]}
                    if j in cal else None for j in range(len(JOINT_NAMES))],
         'encoders_ok': [raw >= 0 for raw in arm.encoders],
         'calibrating': calibration.joint,
         'awaiting_confirm': calibration.awaiting_confirm,
         'message': calibration.message,
         'gripper': gripper,
+        'pad': pad_info(pad_state, pad_name),
+        'action': None if action is None else [round(float(a), 2) for a in action],
+        'homing': bool(homing),
     }
 
 

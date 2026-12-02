@@ -23,7 +23,7 @@ command_interval = 1.0 / COMMAND_RATE_HZ
 
 calibration = Calibration(robot, say=VoicePublisher().say)
 dashboard = DashboardLink()
-STATE_EVERY = COMMAND_RATE_HZ // 5  # publish state at 5 Hz
+STATE_EVERY = COMMAND_RATE_HZ // 25  # publish state at 25 Hz
 loop_count = 0
 
 homing = False
@@ -64,11 +64,8 @@ while True:
     if calibration.active and homing:
         homing = False  # calibrating a joint from the dashboard stops homing
         print("HOME: cancelled by calibration")
-    loop_count += 1
-    if loop_count % STATE_EVERY == 0:
-        dashboard.publish(dashboard_state(robot, calibration))
-
     action = action_from(pad_state)
+    sent = None  # what the arm is told this loop, for the dashboard
 
     if action is not None:
         if homing:
@@ -76,6 +73,7 @@ while True:
             print("HOME: cancelled by stick input")
         print(action)
         robot.step(action)
+        sent = action
     elif homing and pad_state.ready:  # never home on a pad that isn't live
         home_action = robot.home_action()
         if home_action is None:
@@ -84,6 +82,11 @@ while True:
             print(f"HOME: done, joint_pos={robot.joint_pos()}")
         else:
             robot.step(home_action)
+            sent = home_action
+
+    loop_count += 1
+    if loop_count % STATE_EVERY == 0:
+        dashboard.publish(dashboard_state(robot, calibration, pad_state, pad.name, sent, homing))
 
     # Rate limit to prevent flooding serial
     elapsed = time.time() - loop_start

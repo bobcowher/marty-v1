@@ -2,8 +2,10 @@ import json
 import math
 import time
 
+import numpy as np
 import pytest
 import zmq
+from pygame_controllers import BUTTONS, State
 
 from core import robot
 from core.calibration import Calibration
@@ -29,7 +31,7 @@ def test_state_reports_angles_zeros_and_limits(arm):
     json.dumps(s)  # serializable, no NaN
     assert s['joint_pos'][0] is None and s['joint_pos'][1] == pytest.approx(0)
     assert s['zeros'] == [None, 943, None, None, None]
-    assert s['limits'][1] == {'min': -52.3, 'max': 102.7, 'home': -22.9}
+    assert s['limits'][1] == {'min': -52.3, 'max': 102.7, 'home': -22.9, 'slow': robot.LIMIT_SLOW_DEG[1]}
     assert s['limits'][2] is None
     assert s['encoders_ok'] == [False, True, True, False, False]
     assert s['calibrating'] is None and s['awaiting_confirm'] is False
@@ -44,6 +46,32 @@ def test_state_while_calibrating_with_gripper(arm):
     assert s['calibrating'] == 2
     assert s['message'] == cal.message
     assert s['gripper'] == {'position': 512, 'homed': True}
+
+
+def test_state_reports_live_pad(arm):
+    pad = State(left_x=0.5, left_y=-0.25, buttons={b: b == 'Start' for b in BUTTONS}, dpad=(1, 0),
+                connected=True, ready=True)
+    s = state(arm, Calibration(arm, say=lambda t: None), pad, 'Logitech Dual Action')
+    assert s['pad']['connected'] and s['pad']['ready'] and s['pad']['name'] == 'Logitech Dual Action'
+    assert s['pad']['left_x'] == 0.5 and s['pad']['left_y'] == -0.25
+    assert s['pad']['buttons']['Start'] is True and s['pad']['dpad'] == [1, 0]
+
+
+def test_state_reports_unplugged_pad(arm):
+    s = state(arm, Calibration(arm, say=lambda t: None), State(connected=False), None)
+    assert s['pad'] == {'connected': False, 'name': None}
+
+
+def test_state_numpy_action_is_json(arm):
+    s = state(arm, Calibration(arm, say=lambda t: None), action=np.array([0, 0.333, 0, 0, 0, 1.0]), homing=True)
+    json.dumps(s)
+    assert s['action'] == [0.0, 0.33, 0.0, 0.0, 0.0, 1.0] and s['homing'] is True
+
+
+def test_state_idle_action_is_null_and_limits_carry_slow_zone(arm):
+    s = state(arm, Calibration(arm, say=lambda t: None))
+    assert s['action'] is None and s['homing'] is False and s['pad']['connected'] is False
+    assert s['limits'][1]['slow'] == robot.LIMIT_SLOW_DEG[1]
 
 
 def test_handle_calibrate_and_cancel(arm):
