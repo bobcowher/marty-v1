@@ -30,9 +30,10 @@ def find_device():
 
 def apply_settings(device):
     """Fixed camera settings, so training data doesn't drift with the camera's auto modes."""
-    controls = f"focus_automatic_continuous=0,focus_absolute={FOCUS},exposure_dynamic_framerate=0"
-    r = subprocess.run(['v4l2-ctl', '-d', device, '-c', controls], capture_output=True, text=True)
-    print(f"Camera settings on {device}: {controls}" + (f" (v4l2-ctl: {r.stderr.strip()})" if r.returncode else ""))
+    # Autofocus has to be off before the camera accepts a manual focus, so two calls
+    for controls in ("focus_automatic_continuous=0,exposure_dynamic_framerate=0", f"focus_absolute={FOCUS}"):
+        r = subprocess.run(['v4l2-ctl', '-d', device, '-c', controls], capture_output=True, text=True)
+        print(f"Camera settings on {device}: {controls}" + (f" (v4l2-ctl: {r.stderr.strip()})" if r.returncode else ""))
 
 
 def linuxpy_source(device, width=WIDTH, height=HEIGHT, fps=FPS):
