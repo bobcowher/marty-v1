@@ -30,6 +30,7 @@ let S = null;            // latest state from main.py
 let lastMsgAt = 0;       // performance.now() of the last state
 let msgCount = 0;
 let busy = false;        // a command is in flight
+let homingGripper = false;  // main.py is blocked homing the gripper: silence is expected
 let booted = reducedMotion;  // boot sequence finished (LINK LOST waits for it)
 let lastError = null;    // shown until the next command
 let flash = null;        // {text, kind, until, joint}: a short message after calibration
@@ -254,7 +255,7 @@ ACTIONS.forEach(name => {
 function lost() { return !S || performance.now() - lastMsgAt > STALE_S * 1000; }
 
 function renderStatus() {
-  const isLost = lost();
+  const isLost = lost() && !homingGripper;
   document.body.classList.toggle('lost', isLost && booted);
   $('link-lost').hidden = !(isLost && booted);
   $('link-lost-detail').textContent = S ? `no state for ${((performance.now() - lastMsgAt) / 1000).toFixed(0)}s · is main.py running?` : 'waiting for main.py';
@@ -262,18 +263,20 @@ function renderStatus() {
   $('link').className = isLost ? '' : 'ok';
 
   let mode = 'IDLE';
-  if (!S || isLost) mode = '—';
+  if (homingGripper) mode = 'HOMING GRIPPER';
+  else if (!S || isLost) mode = '—';
   else if (S.calibrating !== null) mode = 'CALIBRATING';
   else if (S.homing) mode = 'HOMING';
   else if (S.action) mode = 'DRIVING';
   $('mode').textContent = mode;
-  $('mode').className = mode.toLowerCase();
+  $('mode').className = homingGripper ? 'homing' : mode.toLowerCase();
 }
 
 function renderPrompt() {
   const bar = $('prompt'), text = $('prompt-text');
   let msg = null, kind = '';
-  if (lastError) { msg = lastError; kind = 'error'; }
+  if (homingGripper) { msg = 'Homing gripper — arm paused until it finishes'; }
+  else if (lastError) { msg = lastError; kind = 'error'; }
   else if (S && S.awaiting_confirm) { msg = 'Far from the old zero — press START again to confirm, or CANCEL'; kind = 'confirm'; }
   else if (S && S.calibrating !== null) { msg = S.message || `${JOINTS[S.calibrating]}: calibrating`; }
   else if (flash && performance.now() < flash.until) { msg = flash.text; kind = flash.kind; }
@@ -333,6 +336,7 @@ setInterval(render, 250);  // keeps LINK LOST and flashes current when no state 
 // ---- Commands ---------------------------------------------------------------------------
 async function command(url) {
   busy = true;
+  homingGripper = url === '/api/home_gripper';
   lastError = null;
   render();
   try {
@@ -343,6 +347,8 @@ async function command(url) {
     lastError = 'dashboard not reachable';
   }
   busy = false;
+  homingGripper = false;
+  lastMsgAt = Math.max(lastMsgAt, performance.now() - 500);  // give the stream a moment to resume
   render();
 }
 $('cancel').onclick = () => command('/api/cancel');

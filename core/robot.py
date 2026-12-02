@@ -123,6 +123,7 @@ class Arm():
 
         action = np.array(action, dtype=float)
         action = self._apply_limits(action)
+        self.last_action = action.copy()  # what the arm really got, for the dashboard
 
         motor_action = action[:5]
         servo_step = int(np.sign(action[5]))  # -1, 0 or +1 whatever the magnitude

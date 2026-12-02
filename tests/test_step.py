@@ -41,3 +41,12 @@ def test_spinner_full_speed_unchanged():
 def test_shoulder_slowest_unchanged():
     arm = make_stepping_arm()
     assert move_fields(arm, [0, 0.1, 0, 0, 0, 0])[1] == 1800
+
+
+def test_step_keeps_the_action_after_limits():
+    # The dashboard shows what the arm was sent: a joint it can't see is held at 0
+    from core import robot
+    arm = make_stepping_arm()
+    arm.calibration = {1: robot._derive(1, 943)}  # shoulder calibrated, but no reading
+    arm.step([0.5, 0.8, 0, 0, 0, 0])
+    assert list(arm.last_action) == [0.5, 0.0, 0, 0, 0, 0]
