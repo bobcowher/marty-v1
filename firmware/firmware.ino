@@ -271,7 +271,7 @@ void updateMotor(Motor &m) {
   if (m.step_period == 0) return;  // stopped
 
   unsigned long now = micros();
-  if (now >= m.next_step_time) {
+  if ((long)(now - m.next_step_time) >= 0) {  // wrap-safe: micros() wraps every 71.6 min
     // Toggle step pin
     m.step_pin_high = !m.step_pin_high;
     digitalWrite(m.step_pin, m.step_pin_high ? HIGH : LOW);
