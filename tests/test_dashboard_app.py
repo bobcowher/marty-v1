@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 
@@ -105,3 +106,22 @@ def test_command_while_another_is_in_flight_is_refused(peer):
     assert r.get_json() == {'ok': False, 'error': 'busy: another command is running'}
     t.join()
     slow.close(0)
+
+
+def test_stream_sends_published_state(peer):
+    pub, sub_addr, req_addr, _ = peer
+    client = create_app(sub_addr, req_addr).test_client()
+    wait_for_state(client, pub, {'message': 'first'})
+    r = client.get('/api/stream', buffered=False)
+    assert r.mimetype == 'text/event-stream'
+    pub.send_json({'message': 'live'})
+    line = next(c for c in map(bytes.decode, r.response) if c.startswith('data:'))
+    assert json.loads(line[5:])['message'] in ('first', 'live')
+    r.close()
+
+
+def test_stream_keeps_alive_with_no_state():
+    client = create_app('tcp://127.0.0.1:1', 'tcp://127.0.0.1:1').test_client()
+    r = client.get('/api/stream', buffered=False)
+    assert next(iter(r.response)).decode() == ': keep-alive\n\n'
+    r.close()

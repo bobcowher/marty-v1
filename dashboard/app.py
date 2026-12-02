@@ -6,28 +6,35 @@ forwards commands to it (ZMQ 5558). Open http://marty.local:8080.
 
     python -m dashboard.app
 """
+import json
 import threading
 import time
 
 import zmq
-from flask import Flask, jsonify
+from flask import Flask, Response, jsonify
 
 HOME_GRIPPER_TIMEOUT_MS = 30000  # gripper homing blocks main.py for seconds
+KEEPALIVE_S = 1.0  # stream comment when no state arrives, so a closed tab is noticed
 
 
 def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558", req_timeout_ms=1000,
                home_timeout_ms=HOME_GRIPPER_TIMEOUT_MS):
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     ctx = zmq.Context.instance()
-    latest = {'state': None, 'at': 0.0}
+    latest = {'state': None, 'at': 0.0, 'seq': 0}
+    arrived = threading.Condition()  # wakes /api/stream when a state comes in
 
     def subscribe():
         sub = ctx.socket(zmq.SUB)
         sub.setsockopt_string(zmq.SUBSCRIBE, '')
         sub.connect(sub_addr)
         while True:
-            latest['state'] = sub.recv_json()
-            latest['at'] = time.monotonic()
+            state = sub.recv_json()
+            with arrived:
+                latest['state'] = state
+                latest['at'] = time.monotonic()
+                latest['seq'] += 1
+                arrived.notify_all()
 
     threading.Thread(target=subscribe, daemon=True).start()
 
@@ -66,6 +73,24 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
         if latest['state'] is None:
             return jsonify({'error': 'no state from main.py'}), 503
         return jsonify({**latest['state'], 'age_s': round(time.monotonic() - latest['at'], 1)})
+
+    @app.get('/api/stream')
+    def stream():
+        """Server-sent events: each state from main.py as it arrives (25 Hz)."""
+        def events():
+            seen = 0
+            while True:
+                with arrived:
+                    if latest['seq'] == seen:
+                        arrived.wait(KEEPALIVE_S)
+                    state, seen_now = latest['state'], latest['seq']
+                if seen_now == seen or state is None:
+                    yield ': keep-alive\n\n'
+                else:
+                    seen = seen_now
+                    yield f"data: {json.dumps(state)}\n\n"
+        return Response(events(), mimetype='text/event-stream',
+                        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
     @app.post('/api/calibrate/<int:joint>')
     def calibrate(joint):
