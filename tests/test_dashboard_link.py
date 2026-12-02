@@ -45,7 +45,7 @@ def test_state_while_calibrating_with_gripper(arm):
     s = state(arm, cal)
     assert s['calibrating'] == 2
     assert s['message'] == cal.message
-    assert s['gripper'] == {'position': 512, 'homed': True}
+    assert s['gripper'] == {'position': 512, 'homed': True, 'open': 100, 'closed': 900}
 
 
 def test_state_reports_live_pad(arm):

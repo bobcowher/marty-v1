@@ -9,7 +9,7 @@ import math
 import zmq
 
 from core.calibration import JOINT_NAMES
-from core.robot import LIMIT_SLOW_DEG
+from core.robot import slow_zone_deg
 
 STATE_PORT = 5557
 COMMAND_PORT = 5558
@@ -41,12 +41,14 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
     cal = arm.calibration
     gripper = None
     if arm.gripper is not None:
-        gripper = {'position': int(arm.position[5]), 'homed': arm.gripper.limits is not None}
+        limits = arm.gripper.limits
+        gripper = {'position': int(arm.position[5]), 'homed': limits is not None,
+                   'open': limits[0] if limits else None, 'closed': limits[1] if limits else None}
     return {
         'joint_pos': [None if math.isnan(p) else round(p, 1) for p in pos],
         'zeros': [cal[j]['zero_raw'] if j in cal else None for j in range(len(JOINT_NAMES))],
         'limits': [{'min': cal[j]['min_limit'], 'max': cal[j]['max_limit'], 'home': cal[j]['home'],
-                    'slow': LIMIT_SLOW_DEG[j]}
+                    'slow': round(slow_zone_deg(j), 1)}
                    if j in cal else None for j in range(len(JOINT_NAMES))],
         'encoders_ok': [raw >= 0 for raw in arm.encoders],
         'calibrating': calibration.joint,

@@ -178,11 +178,53 @@ def test_calibrating_joint_freezes_without_reading():
     assert action[1] == 0
 
 
-def test_spinner_slows_well_before_its_limit():
-    # Full stick is ~135 deg/s at the firmware cap; ~200 ms of encoder latency
-    # plus deceleration needs a wide slow zone
-    cal = {4: robot._derive(4, 0)}
-    arm = make_arm([-1, -1, -1, -1, round(60 * 3200 / 360 * 4096 / 3200)], cal)  # ~60 deg
+def spinner_arm(deg):
+    arm = make_arm([-1, -1, -1, -1, round(deg * 4096 / 360)], {4: robot._derive(4, 0)})
     arm._limited = set()
+    return arm
+
+
+def test_spinner_runs_full_speed_until_near_its_limit():
+    # Robert: quickly reaching 90 deg is a win, so no wide slow zone
+    action = spinner_arm(60)._apply_limits(np.array([0, 0, 0, 0, 1.0, 0]))
+    assert action[4] == 1.0
+
+
+def test_spinner_brakes_so_encoder_latency_cant_overshoot():
+    # 5 deg short of the limit: it may only go as fast as it can stop within that
+    # distance, given the encoder latency
+    arm = spinner_arm(85)
     action = arm._apply_limits(np.array([0, 0, 0, 0, 1.0, 0]))
-    assert action[4] == robot.LIMIT_SLOW_SPEED
+    assert 0 < action[4] < 1.0
+    deg_per_s = robot.joint_speed_deg_s(4, action[4])
+    assert deg_per_s * robot.ENCODER_LATENCY_S <= 5 - robot.LIMIT_MARGIN_DEG + 0.01
+
+
+class OpeningGripper:
+    def __init__(self, goal, limits=(100, 900)):
+        self.goal, self.limits = goal, limits
+
+
+def test_home_opens_the_gripper():
+    arm = make_arm([-1, 943 + 261, -1, -1, -1], {1: robot._derive(1, 943)})  # shoulder at home (-22.9)
+    arm.gripper = OpeningGripper(goal=500)
+    action = arm.home_action()
+    assert action is not None and action[5] == -1 and not any(action[:5])
+
+
+def test_home_opens_the_gripper_with_no_joints_calibrated():
+    arm = make_arm([-1] * 5, {})
+    arm.gripper = OpeningGripper(goal=500)
+    assert arm.home_action()[5] == -1
+
+
+def test_home_is_done_once_the_gripper_is_open():
+    arm = make_arm([-1] * 5, {})
+    arm.gripper = OpeningGripper(goal=100)
+    assert arm.home_action() is None
+
+
+def test_home_leaves_an_unhomed_gripper_alone():
+    arm = make_arm([-1] * 5, {})
+    arm.gripper = OpeningGripper(goal=500, limits=None)
+    assert arm.home_action() is None

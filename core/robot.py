@@ -46,7 +46,13 @@ HOME_MAX_SPEED = 0.5     # ~8 deg/s on the shoulder
 
 # Soft limits. The encoder reaches us up to ~200ms late, so slow down well
 # before a limit and stop a little short of it.
-LIMIT_SLOW_DEG = [10.0, 10.0, 10.0, 10.0, 45.0]  # per joint: cap speed toward a limit within this
+LIMIT_SLOW_DEG = [10.0, 10.0, 10.0, 10.0, None]  # per joint: cap speed toward a limit within this
+# The spinner brakes by distance instead (Robert 2026-12-01: getting to 90 fast is a win):
+# full speed until it couldn't stop in time, given how stale the encoder reading is.
+ENCODER_LATENCY_S = 0.2
+STEPS_PER_DEG = {4: 3200 / 360}
+MAX_STEP_RATE = {4: 1200}  # firmware cap, steps/s
+GRIPPER_OPEN = -1  # gripper step direction that opens it
 # The spinner runs up to ~135 deg/s (firmware cap 1200 steps/s); ~200 ms of encoder
 # latency plus its deceleration ramp is ~35 deg, so it slows much earlier.
 LIMIT_SLOW_SPEED = 0.15  # ~5 deg/s on the shoulder, ~1 deg of overshoot
@@ -65,6 +71,46 @@ def _derive(joint, zero_raw):
     """A joint's calibration entry: its zero plus the fixed range and home."""
     lo, hi, home = JOINT_RANGES[joint]
     return {'zero_raw': zero_raw, 'min_limit': lo, 'max_limit': hi, 'home': home}
+
+
+def step_delays_us(magnitudes):
+    """Step delay per motor for action magnitudes 0..1 (smaller = faster).
+
+    Magnitude 0.1..1.0 maps to slowest..fastest; t=0 at 0.1, t=1 at 1.0.
+    """
+    t = np.clip((np.asarray(magnitudes, dtype=float) - 0.1) / 0.9, 0, 1)
+    slowest = np.array(SLOWEST_DELAY_US, dtype=float)
+    linear = slowest - t * (slowest - FASTEST_DELAY_US)
+    # A long slowest delay needs a geometric curve, or most of the stick is a crawl
+    geometric = slowest * (FASTEST_DELAY_US / slowest) ** t
+    return np.where(slowest > 1800, geometric, linear)
+
+
+def joint_speed_deg_s(j, magnitude):
+    """How fast joint j turns at this action magnitude (joints in STEPS_PER_DEG only)."""
+    mags = np.zeros(5)
+    mags[j] = abs(magnitude)
+    rate = min(1e6 / step_delays_us(mags)[j], MAX_STEP_RATE[j])
+    return rate / STEPS_PER_DEG[j]
+
+
+def brake_magnitude(j, room_deg):
+    """Largest action magnitude at which joint j can still stop within room_deg."""
+    allowed = max(room_deg - LIMIT_MARGIN_DEG, 0) / ENCODER_LATENCY_S
+    if joint_speed_deg_s(j, 1.0) <= allowed:
+        return 1.0
+    lo, hi = 0.1, 1.0  # below 0.1 it creeps at the slowest speed anyway
+    for _ in range(20):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if joint_speed_deg_s(j, mid) <= allowed else (lo, mid)
+    return lo
+
+
+def slow_zone_deg(j):
+    """How far from a limit joint j starts slowing (for the dashboard)."""
+    if LIMIT_SLOW_DEG[j] is not None:
+        return LIMIT_SLOW_DEG[j]
+    return joint_speed_deg_s(j, 1.0) * ENCODER_LATENCY_S + LIMIT_MARGIN_DEG
 
 
 class Arm():
@@ -130,16 +176,7 @@ class Arm():
 
         signs = np.sign(motor_action)
         magnitudes = np.abs(motor_action)
-
-        # Map magnitude 0.1->1.0 to delay slowest->fastest
-        # t=0 at mag=0.1, t=1 at mag=1.0
-        t = (magnitudes - 0.1) / 0.9
-        t = np.clip(t, 0, 1)
-        slowest = np.array(SLOWEST_DELAY_US, dtype=float)
-        linear = slowest - t * (slowest - FASTEST_DELAY_US)
-        # A long slowest delay needs a geometric curve, or most of the stick is a crawl
-        geometric = slowest * (FASTEST_DELAY_US / slowest) ** t
-        delays = np.where(slowest > 1800, geometric, linear)
+        delays = step_delays_us(magnitudes)
 
         delays[3] = int(delays[3] * 0.5)
 
@@ -221,13 +258,30 @@ class Arm():
         return pos
 
     def home_action(self):
-        """Action that moves one joint toward home, or None once all are within tolerance.
+        """Action that moves one joint toward home and opens the gripper, or None once done.
 
         Joints go one at a time in HOME_ORDER; joints without a home are skipped.
+        The gripper opens alongside (it can't hit anything by opening).
         """
+        action = self._joint_home_action()
+        grip = self._gripper_home_step()
+        if action is None and grip == 0:
+            return None
+        if action is None:
+            action = np.zeros(6)
+        action[5] = grip
+        return action
+
+    def _gripper_home_step(self):
+        """GRIPPER_OPEN until the gripper's goal is at its open limit; 0 if done or not homed."""
+        g = self.gripper
+        if g is None or g.limits is None or g.goal == g.limits[0]:
+            return 0
+        return GRIPPER_OPEN
+
+    def _joint_home_action(self):
         homed = {j: cal for j, cal in self.calibration.items() if 'home' in cal}
         if not homed:
-            print("No home saved - calibrate a joint from the dashboard")
             return None
 
         pos = self.joint_pos()
@@ -269,6 +323,8 @@ class Arm():
             if room <= LIMIT_MARGIN_DEG:
                 action[j] = 0
                 limited.add(j)
+            elif LIMIT_SLOW_DEG[j] is None:
+                action[j] = np.sign(action[j]) * min(abs(action[j]), brake_magnitude(j, room))
             elif room <= LIMIT_SLOW_DEG[j]:
                 action[j] = np.sign(action[j]) * min(abs(action[j]), LIMIT_SLOW_SPEED)
 
