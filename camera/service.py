@@ -17,7 +17,7 @@ import zmq
 
 from camera.client import PORT, Frame, encode
 
-WIDTH, HEIGHT, FPS = 640, 480, 30
+WIDTH, HEIGHT, FPS = 640, 360, 30  # 16:9 is the full sensor width; 4:3 modes crop the sides
 FOCUS = 0  # focus_absolute with autofocus off: 0 = far; set by eye for the arm's workspace
 RETRY_S = 2.0
 

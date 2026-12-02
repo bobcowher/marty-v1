@@ -208,7 +208,7 @@ Prompts are printed to the journal (`journalctl --user-unit marty -f`) and spoke
 
 A Logitech C920 (on a tripod for now). `camera/service.py` runs as its own service (`marty-camera`), owns the camera and publishes every frame on ZMQ PUB 5559 as a JSON header (`seq`, `t`, `width`, `height`, `format`, `device`) plus the camera's JPEG bytes, unchanged. `t` is `time.monotonic()` on marty, the same clock as `state['t']` from main.py, so frames pair with joint state and actions. Gaps in `seq` are dropped frames: a slow reader never slows the camera.
 
-Settings are fixed for training data: 640x480 @ 30 fps, autofocus off (`FOCUS` in `camera/service.py`), frame rate held at 30 in dim light; auto exposure and white balance on.
+Settings are fixed for training data: 640x360 @ 30 fps (16:9 shows the full sensor width; 640x480 crops the sides), autofocus off (`FOCUS` in `camera/service.py`), frame rate held at 30 in dim light; auto exposure and white balance on.
 
 Reading frames (on marty or over the network):
 
