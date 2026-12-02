@@ -229,3 +229,20 @@ def test_home_leaves_an_unhomed_gripper_alone():
     arm = make_arm([-1] * 5, {})
     arm.gripper = OpeningGripper(goal=500, limits=None)
     assert arm.home_action() is None
+
+
+def test_home_gives_up_on_a_gripper_that_cannot_open():
+    # No 12 V, a blocked jaw or a lost servo: the goal stops moving. Homing must
+    # still finish instead of running until a stick cancels it.
+    arm = make_arm([-1] * 5, {})
+    arm.gripper = OpeningGripper(goal=500)  # nothing ever moves it
+    results = [arm.home_action() for _ in range(robot.GRIPPER_HOME_STALL_LOOPS + 2)]
+    assert results[0][5] == -1
+    assert results[-1] is None
+
+
+def test_home_gives_up_on_a_lost_gripper():
+    arm = make_arm([-1] * 5, {})
+    arm.gripper = OpeningGripper(goal=500)
+    arm.gripper._lost = True
+    assert arm.home_action() is None

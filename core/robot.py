@@ -57,6 +57,7 @@ STEPS_PER_DEG = {4: 3200 / 360}
 MAX_STEP_RATE = {4: 1200}  # firmware cap, steps/s (E1_MAX_RATE)
 ACCEL_DEG_S2 = {4: 4000 / (3200 / 360)}  # firmware E1_ACCEL 4000 steps/s^2, ~450 deg/s^2
 GRIPPER_OPEN = -1  # gripper step direction that opens it
+GRIPPER_HOME_STALL_LOOPS = 10  # homing stops waiting on a gripper whose goal hasn't moved this many loops
 LIMIT_SLOW_SPEED = 0.15  # ~5 deg/s on the shoulder, ~1 deg of overshoot
 LIMIT_MARGIN_DEG = 1.0   # block motion toward a limit this far short of it
 
@@ -280,9 +281,22 @@ class Arm():
         return action
 
     def _gripper_home_step(self):
-        """GRIPPER_OPEN until the gripper's goal is at its open limit; 0 if done or not homed."""
+        """GRIPPER_OPEN until the gripper's goal is at its open limit; 0 if done, not homed,
+        lost, or stuck (goal unchanged for GRIPPER_HOME_STALL_LOOPS, e.g. no 12 V)."""
         g = self.gripper
-        if g is None or g.limits is None or g.goal == g.limits[0]:
+        if g is None or g.limits is None or g.goal == g.limits[0] or getattr(g, '_lost', False):
+            return 0
+        now = getattr(self, 'clock', time.monotonic)()
+        last = getattr(self, '_grip_home', None)
+        if last is None or now - last['at'] > 1.0 or last['goal'] != g.goal:
+            last = {'goal': g.goal, 'stalled': 0}  # new homing, or it moved
+        else:
+            last['stalled'] += 1
+        last['at'] = now
+        self._grip_home = last
+        if last['stalled'] >= GRIPPER_HOME_STALL_LOOPS:
+            if last['stalled'] == GRIPPER_HOME_STALL_LOOPS:
+                print("HOME: gripper isn't opening (no 12 V? blocked?) - not waiting for it")
             return 0
         return GRIPPER_OPEN
 
