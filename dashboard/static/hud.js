@@ -2,9 +2,9 @@
 // the arm, gauge needles and sticks ease toward it every animation frame.
 
 // ---- Tuning: change these to match the real arm ----------------------------
-const LINK = { upper: 100, fore: 92, hand: 34 };  // drawing lengths (rough proportions)
-const ELBOW_STRAIGHT_DEG = 59.3;  // elbow reading when the arm is straight (0 = rest)
-const DRAW_SIGN = [1, 1, 1, 1, 1];  // flip a joint that draws mirrored vs. the real arm
+const LINK = { upper: 100, fore: 104, hand: 64 };  // proportions measured off the photo of the arm
+const ELBOW_STRAIGHT_DEG = 141;  // elbow reading if the arm were straight (0 = rest, folded; max 137.4)
+const DRAW_SIGN = [1, 1, 1, -1, 1];  // flip a joint that draws mirrored vs. the real arm
 const STALE_S = 2;     // no state for this long = link lost
 const SMOOTH_MS = 80;  // easing time constant
 
@@ -40,24 +40,33 @@ const sticks = { lx: 0, ly: 0, rx: 0, ry: 0 };
 const trails = { l: [], r: [] };
 
 // ---- Arm drawing ---------------------------------------------------------------
+// Side view as in Robert's photo (2026-12-01): turntable base, low shoulder,
+// upper arm leaning back at rest, forearm folded forward and down, the wrist
+// block (tilt + rotate + gripper) hanging below.
 const arm = $('arm');
-const PIVOT = [0, -66];
+const PIVOT = [-30, -74];
+const BASE = { width: 70, top: -58 };  // turntable
 (function buildArm() {
   const grid = el('g', { class: 'grid' }, arm);
-  for (let x = -240; x <= 240; x += 40) el('line', { x1: x, y1: -300, x2: x, y2: 0 }, grid);
-  for (let y = -280; y <= 0; y += 40) el('line', { x1: -250, y1: y, x2: 250, y2: y }, grid);
-  el('line', { class: 'floor', x1: -250, y1: 0, x2: 250, y2: 0 }, arm);
-  el('rect', { class: 'pedestal', x: PIVOT[0] - 26, y: PIVOT[1] + 8, width: 52, height: -PIVOT[1] - 8, rx: 3 }, arm);
-  for (const id of ['upper', 'fore', 'hand']) el('line', { id: `l-${id}`, class: 'link' }, arm);
+  for (let x = -240; x <= 240; x += 40) el('line', { x1: x, y1: -340, x2: x, y2: 0 }, grid);
+  for (let y = -320; y <= 0; y += 40) el('line', { x1: -260, y1: y, x2: 260, y2: y }, grid);
+  el('line', { class: 'floor', x1: -260, y1: 0, x2: 260, y2: 0 }, arm);
+  // turntable + shoulder yoke
+  el('rect', { class: 'pedestal', x: PIVOT[0] - BASE.width / 2, y: BASE.top, width: BASE.width, height: -BASE.top, rx: 6 }, arm);
+  el('line', { class: 'pedestal-line', x1: PIVOT[0] - BASE.width / 2, y1: BASE.top + 10, x2: PIVOT[0] + BASE.width / 2, y2: BASE.top + 10 }, arm);
+  el('path', { class: 'pedestal', d: `M${PIVOT[0] - 16} ${BASE.top} L${PIVOT[0] - 12} ${PIVOT[1]} A12 12 0 0 1 ${PIVOT[0] + 12} ${PIVOT[1]} L${PIVOT[0] + 16} ${BASE.top} Z` }, arm);
+  for (const [id, w] of [['upper', 22], ['fore', 18], ['hand', 24]]) {
+    el('line', { id: `b-${id}`, class: `body ${id}`, 'stroke-width': w }, arm);  // dark body
+    el('line', { id: `l-${id}`, class: 'link' }, arm);                           // bright spine
+  }
   el('line', { id: 'jaw-a', class: 'jaw' }, arm);
   el('line', { id: 'jaw-b', class: 'jaw' }, arm);
-  for (const id of ['shoulder', 'elbow', 'wrist']) el('circle', { id: `j-${id}`, class: 'joint', r: id === 'shoulder' ? 9 : 7 }, arm);
-  el('circle', { id: 'roll', class: 'roll', r: 14 }, arm);
+  el('circle', { id: 'j-shoulder', class: 'joint', r: 9 }, arm);
+  el('circle', { id: 'j-elbow', class: 'joint pulley', r: 15 }, arm);  // big pulley
+  el('circle', { id: 'j-wrist', class: 'joint pulley', r: 9 }, arm);
+  el('circle', { id: 'roll', class: 'roll', r: 9 }, arm);
   el('line', { id: 'roll-tick', class: 'roll-tick' }, arm);
-  for (const j of [1, 2, 3]) {
-    const t = el('text', { id: `tag-${j}`, class: 'tag' }, arm);
-    t.textContent = '';
-  }
+  for (const id of ['tag-1', 'tag-2', 'tag-3', 'tag-4']) el('text', { id, class: 'tag' }, arm);
 })();
 
 function setLine(id, a, b) {
@@ -66,39 +75,50 @@ function setLine(id, a, b) {
   l.setAttribute('x2', b[0].toFixed(1)); l.setAttribute('y2', b[1].toFixed(1));
 }
 function setCircle(id, p) { $(id).setAttribute('cx', p[0].toFixed(1)); $(id).setAttribute('cy', p[1].toFixed(1)); }
-function setTag(j, p, dx, dy) {
+function setTag(j, p, dx, dy, prefix = '') {
   const t = $(`tag-${j}`);
   const live = S && S.joint_pos[j] !== null;
   t.setAttribute('x', (p[0] + dx).toFixed(1)); t.setAttribute('y', (p[1] + dy).toFixed(1));
-  t.textContent = live ? `${shown[j].toFixed(1)}°` : 'NO READING';
+  t.setAttribute('text-anchor', dx < 0 ? 'end' : 'start');
+  t.textContent = prefix + (live ? `${shown[j].toFixed(1)}°` : (S && !S.limits[j] ? 'NOT ZEROED' : 'NO READING'));
   t.classList.toggle('blind', !live);
 }
 
 function drawArm() {
   const a1 = DRAW_SIGN[1] * shown[1];
-  const a2 = a1 + DRAW_SIGN[2] * (shown[2] - ELBOW_STRAIGHT_DEG);
+  const a2 = a1 + DRAW_SIGN[2] * (ELBOW_STRAIGHT_DEG - shown[2]);  // folds as the reading drops toward rest
   const a3 = a2 + DRAW_SIGN[3] * shown[3];
   const elbow = polar(...PIVOT, LINK.upper, a1);
   const wrist = polar(...elbow, LINK.fore, a2);
   const tip = polar(...wrist, LINK.hand, a3);
-  setLine('l-upper', PIVOT, elbow);
-  setLine('l-fore', elbow, wrist);
-  setLine('l-hand', wrist, tip);
-  setLine('jaw-a', tip, polar(...tip, 16, a3 - 28));
-  setLine('jaw-b', tip, polar(...tip, 16, a3 + 28));
-  setCircle('j-shoulder', PIVOT); setCircle('j-elbow', elbow); setCircle('j-wrist', wrist); setCircle('roll', wrist);
-  setLine('roll-tick', wrist, polar(...wrist, 14, DRAW_SIGN[4] * shown[4]));
-  setTag(1, PIVOT, 16, 22);
-  setTag(2, elbow, 14, -12);
-  setTag(3, tip, 12, -12);
-
-  const links = { 1: 'l-upper', 2: 'l-fore', 3: 'l-hand' };
-  for (const [j, id] of Object.entries(links)) {
-    const l = $(id);
-    l.classList.toggle('blind', !S || S.joint_pos[j] === null);
-    l.classList.toggle('cal', !!S && S.calibrating === +j);
+  const rollAt = polar(...wrist, LINK.hand * 0.55, a3);
+  for (const [id, a, b] of [['upper', PIVOT, elbow], ['fore', elbow, wrist], ['hand', wrist, tip]]) {
+    setLine(`b-${id}`, a, b);
+    setLine(`l-${id}`, a, b);
   }
-  $('roll').style.stroke = S && S.calibrating === 4 ? 'var(--amber)' : '';
+  setLine('jaw-a', tip, polar(...tip, 16, a3 - 22));
+  setLine('jaw-b', tip, polar(...tip, 16, a3 + 22));
+  setCircle('j-shoulder', PIVOT); setCircle('j-elbow', elbow); setCircle('j-wrist', wrist); setCircle('roll', rollAt);
+  setLine('roll-tick', rollAt, polar(...rollAt, 9, a3 + DRAW_SIGN[4] * shown[4]));
+  // Tags sit on the outside of the bend: left of anything leaning left, right otherwise
+  const side = p => (p[0] < PIVOT[0] ? -1 : 1);
+  setTag(1, PIVOT, -44, 24);
+  setTag(2, elbow, side(elbow) * 22, -14);
+  setTag(3, wrist, side(wrist) * 18, -10);
+  setTag(4, rollAt, side(rollAt) * 18, 4, 'ROT ');
+
+  const parts = { 1: 'upper', 2: 'fore', 3: 'hand' };
+  for (const [j, id] of Object.entries(parts)) {
+    for (const l of [$(`l-${id}`), $(`b-${id}`)]) {
+      l.classList.toggle('blind', !S || S.joint_pos[j] === null);
+      l.classList.toggle('cal', !!S && S.calibrating === +j);
+    }
+  }
+  const rollLive = S && S.joint_pos[4] !== null;
+  for (const id of ['roll', 'roll-tick']) {
+    $(id).classList.toggle('blind', !rollLive);
+    $(id).classList.toggle('cal', !!S && S.calibrating === 4);
+  }
 }
 
 // ---- Gauges ----------------------------------------------------------------------

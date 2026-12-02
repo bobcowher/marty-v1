@@ -68,16 +68,25 @@ main { flex: 1; display: grid; grid-template-columns: 1.5fr 1fr; grid-template-r
 #arm { width: 100%; height: 100%; }
 #arm .floor { stroke: var(--line); }
 #arm .grid line { stroke: #0e2630; }
-#arm .link { stroke: var(--cyan); stroke-width: 9; stroke-linecap: round; filter: drop-shadow(0 0 4px var(--cyan)); }
-#arm .link.blind { stroke: var(--dim); stroke-dasharray: 4 7; filter: none; stroke-width: 5; }
+#arm .body { stroke: #0c2a35; stroke-linecap: round; }
+#arm .body.hand { stroke-linecap: butt; }
+#arm .body.cal { stroke: #3a3010; }
+#arm .body.blind { stroke: #0a1a20; stroke-dasharray: 6 6; }
+#arm .link { stroke: var(--cyan); stroke-width: 3; stroke-linecap: round; filter: drop-shadow(0 0 4px var(--cyan)); }
+#arm .link.blind { stroke: var(--dim); stroke-dasharray: 4 7; filter: none; }
 #arm .link.cal { stroke: var(--amber); filter: drop-shadow(0 0 6px var(--amber)); animation: pulse 1s ease-in-out infinite; }
 #arm .joint { fill: var(--bg); stroke: var(--amber); stroke-width: 2.5; }
+#arm .joint.pulley { stroke: var(--green); fill: #08241a; filter: drop-shadow(0 0 4px var(--green)); }
 #arm .tag { fill: var(--amber); font-size: 12px; }
 #arm .tag.blind { fill: var(--dim); }
 #arm .pedestal { fill: #0c1d25; stroke: var(--line); }
+#arm .pedestal-line { stroke: var(--line); }
 #arm .jaw { stroke: var(--white); stroke-width: 4; stroke-linecap: round; }
-#arm .roll { fill: none; stroke: var(--dim); stroke-width: 1.5; }
-#arm .roll-tick { stroke: var(--cyan); stroke-width: 2.5; stroke-linecap: round; }
+#arm .roll { fill: var(--bg); stroke: var(--cyan); stroke-width: 2; filter: drop-shadow(0 0 4px var(--cyan)); }
+#arm .roll-tick { stroke: var(--white); stroke-width: 2.5; stroke-linecap: round; }
+#arm .roll.blind { stroke: var(--dim); stroke-dasharray: 3 3; filter: none; }
+#arm .roll-tick.blind { stroke: var(--dim); }
+#arm .roll.cal { stroke: var(--amber); }
 
 /* Prompt bar */
 #prompt { display: flex; align-items: center; gap: 16px; border-color: var(--amber); box-shadow: inset 0 0 18px #ffd23f22; }
