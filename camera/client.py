@@ -14,6 +14,7 @@ A gap in seq means frames were dropped (a slow reader never slows the camera).
 """
 import io
 import json
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -54,27 +55,52 @@ def decode(parts):
 
 
 class CameraClient:
+    """Use either latest() (a policy: the newest frame) or frames() (a recorder: every
+    frame in order) on one client, not both."""
 
     def __init__(self, addr=f"tcp://localhost:{PORT}"):
         self.sock = zmq.Context.instance().socket(zmq.SUB)
         self.sock.setsockopt(zmq.SUBSCRIBE, b'')
         self.sock.setsockopt(zmq.LINGER, 0)
         self.sock.connect(addr)
+        self._reader = None
+        self._newest = None
+        self._returned = None
+        self._arrived = threading.Condition()
+        self._stop = threading.Event()
 
     def latest(self, timeout=1.0):
-        """The newest frame: everything queued is drained and only the last kept."""
-        if not self.sock.poll(int(timeout * 1000)):
-            return None
-        parts = self.sock.recv_multipart()
-        while self.sock.poll(0):
-            parts = self.sock.recv_multipart()
-        return decode(parts)
+        """The newest frame not returned before, waiting up to `timeout` s; None if none.
+        A background thread keeps reading, so frames never pile up between calls."""
+        if self._reader is None:
+            self._reader = threading.Thread(target=self._keep_newest, daemon=True)
+            self._reader.start()
+        with self._arrived:
+            self._arrived.wait_for(lambda: self._newest is not self._returned, timeout)
+            if self._newest is self._returned:
+                return None
+            self._returned = self._newest
+            return self._newest
+
+    def _keep_newest(self):
+        while not self._stop.is_set():
+            if self.sock.poll(100):
+                frame = decode(self.sock.recv_multipart())
+                with self._arrived:
+                    self._newest = frame
+                    self._arrived.notify_all()
 
     def frames(self, timeout=None):
-        """Every frame in order. Stops after `timeout` seconds without one (None = never)."""
+        """Every frame in order. Stops after `timeout` seconds without one (None = never).
+        Frames not read yet queue up (about 1000 before the camera's are dropped)."""
+        if self._reader is not None:
+            raise RuntimeError("this client is in latest() mode; use another for frames()")
         wait = -1 if timeout is None else int(timeout * 1000)
         while self.sock.poll(wait):
             yield decode(self.sock.recv_multipart())
 
     def close(self):
+        self._stop.set()
+        if self._reader is not None:
+            self._reader.join()
         self.sock.close(0)
