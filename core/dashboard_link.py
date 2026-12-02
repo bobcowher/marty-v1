@@ -5,6 +5,7 @@ socket (5558), polled without blocking once per control loop. The dashboard
 is a separate process (dashboard/app.py), so a fault there can't stall the arm.
 """
 import math
+import time
 
 import zmq
 
@@ -58,6 +59,7 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
         'pad': pad_info(pad_state, pad_name),
         'action': None if action is None else [round(float(a), 2) for a in action],
         'homing': bool(homing),
+        't': time.monotonic(),  # same clock as camera frames, for pairing them
     }
 
 

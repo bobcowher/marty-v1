@@ -128,3 +128,9 @@ def test_link_round_trip():
         sub.close(0)
         req.close(0)
         link.close()
+
+
+def test_state_has_monotonic_timestamp(arm):
+    before = time.monotonic()
+    s = state(arm, Calibration(arm, say=lambda t: None))
+    assert before <= s['t'] <= time.monotonic()
