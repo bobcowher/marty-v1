@@ -190,14 +190,15 @@ def test_spinner_runs_full_speed_until_near_its_limit():
     assert action[4] == 1.0
 
 
-def test_spinner_brakes_so_encoder_latency_cant_overshoot():
-    # 5 deg short of the limit: it may only go as fast as it can stop within that
-    # distance, given the encoder latency
+def test_spinner_brakes_to_what_it_can_stop_in():
+    # 5 deg short of the limit (and still): no faster than it can stop in the room
+    # left at the firmware's deceleration. The full stale-encoder case is simulated
+    # in test_step.py.
     arm = spinner_arm(85)
     action = arm._apply_limits(np.array([0, 0, 0, 0, 1.0, 0]))
     assert 0 < action[4] < 1.0
-    deg_per_s = robot.joint_speed_deg_s(4, action[4])
-    assert deg_per_s * robot.ENCODER_LATENCY_S <= 5 - robot.LIMIT_MARGIN_DEG + 0.01
+    v = robot.joint_speed_deg_s(4, action[4])
+    assert v * v / (2 * robot.ACCEL_DEG_S2[4]) <= 5 - robot.LIMIT_MARGIN_DEG + 0.01
 
 
 class OpeningGripper:

@@ -128,3 +128,38 @@ def test_stream_keeps_alive_with_no_state():
     r = client.get('/api/stream', buffered=False)
     assert next(iter(r.response)).decode() == ': keep-alive\n\n'
     r.close()
+
+
+def test_video_relays_a_published_frame():
+    from camera.client import Frame
+    from camera.service import CameraPublisher
+    cam = CameraPublisher(port=0)
+    client = create_app('tcp://127.0.0.1:1', 'tcp://127.0.0.1:1', camera_addr=cam.addr).test_client()
+    frame = Frame(seq=0, t=1.0, width=640, height=480, jpeg=b'\xff\xd8fakejpeg\xff\xd9')
+    stop = threading.Event()
+
+    def live_camera():
+        while not stop.is_set():
+            cam.publish(frame)
+            time.sleep(0.03)
+    threading.Thread(target=live_camera, daemon=True).start()
+    try:
+        deadline = time.monotonic() + 3
+        while not client.get('/api/camera').get_json()['frames']:
+            assert time.monotonic() < deadline, "camera frames never arrived"
+            time.sleep(0.05)
+        status = client.get('/api/camera').get_json()
+        assert (status['width'], status['height']) == (640, 480) and status['fps'] > 0
+        r = client.get('/video', buffered=False)
+        assert r.mimetype == 'multipart/x-mixed-replace'
+        first = next(iter(r.response))
+        assert b'Content-Type: image/jpeg' in first and b'\xff\xd8fakejpeg\xff\xd9' in first
+        r.close()
+    finally:
+        stop.set()
+
+
+def test_camera_status_without_camera():
+    client = create_app('tcp://127.0.0.1:1', 'tcp://127.0.0.1:1', camera_addr='tcp://127.0.0.1:1').test_client()
+    r = client.get('/api/camera')
+    assert r.status_code == 200 and r.get_json()['frames'] is False

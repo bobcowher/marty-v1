@@ -1,3 +1,4 @@
+import collections
 import json
 import math
 import os
@@ -47,14 +48,15 @@ HOME_MAX_SPEED = 0.5     # ~8 deg/s on the shoulder
 # Soft limits. The encoder reaches us up to ~200ms late, so slow down well
 # before a limit and stop a little short of it.
 LIMIT_SLOW_DEG = [10.0, 10.0, 10.0, 10.0, None]  # per joint: cap speed toward a limit within this
-# The spinner brakes by distance instead (Robert 2026-12-01: getting to 90 fast is a win):
-# full speed until it couldn't stop in time, given how stale the encoder reading is.
+# The spinner brakes by distance instead (Robert 2026-12-01: getting to 90 fast is a win).
+# Its encoder reading is up to ENCODER_LATENCY_S old, so it first estimates where it
+# really is from what it was told to do since (modelling the firmware's ramp), then
+# goes no faster than it can stop in the room left at the firmware's deceleration.
 ENCODER_LATENCY_S = 0.2
 STEPS_PER_DEG = {4: 3200 / 360}
-MAX_STEP_RATE = {4: 1200}  # firmware cap, steps/s
+MAX_STEP_RATE = {4: 1200}  # firmware cap, steps/s (E1_MAX_RATE)
+ACCEL_DEG_S2 = {4: 4000 / (3200 / 360)}  # firmware E1_ACCEL 4000 steps/s^2, ~450 deg/s^2
 GRIPPER_OPEN = -1  # gripper step direction that opens it
-# The spinner runs up to ~135 deg/s (firmware cap 1200 steps/s); ~200 ms of encoder
-# latency plus its deceleration ramp is ~35 deg, so it slows much earlier.
 LIMIT_SLOW_SPEED = 0.15  # ~5 deg/s on the shoulder, ~1 deg of overshoot
 LIMIT_MARGIN_DEG = 1.0   # block motion toward a limit this far short of it
 
@@ -88,6 +90,8 @@ def step_delays_us(magnitudes):
 
 def joint_speed_deg_s(j, magnitude):
     """How fast joint j turns at this action magnitude (joints in STEPS_PER_DEG only)."""
+    if magnitude == 0:
+        return 0.0
     mags = np.zeros(5)
     mags[j] = abs(magnitude)
     rate = min(1e6 / step_delays_us(mags)[j], MAX_STEP_RATE[j])
@@ -95,8 +99,9 @@ def joint_speed_deg_s(j, magnitude):
 
 
 def brake_magnitude(j, room_deg):
-    """Largest action magnitude at which joint j can still stop within room_deg."""
-    allowed = max(room_deg - LIMIT_MARGIN_DEG, 0) / ENCODER_LATENCY_S
+    """Largest action magnitude at which joint j can still stop within room_deg
+    (its estimated real distance to the limit) at the firmware's deceleration."""
+    allowed = math.sqrt(2 * ACCEL_DEG_S2[j] * max(room_deg - LIMIT_MARGIN_DEG, 0))
     if joint_speed_deg_s(j, 1.0) <= allowed:
         return 1.0
     lo, hi = 0.1, 1.0  # below 0.1 it creeps at the slowest speed anyway
@@ -110,7 +115,8 @@ def slow_zone_deg(j):
     """How far from a limit joint j starts slowing (for the dashboard)."""
     if LIMIT_SLOW_DEG[j] is not None:
         return LIMIT_SLOW_DEG[j]
-    return joint_speed_deg_s(j, 1.0) * ENCODER_LATENCY_S + LIMIT_MARGIN_DEG
+    v = joint_speed_deg_s(j, 1.0)
+    return v * ENCODER_LATENCY_S + v * v / (2 * ACCEL_DEG_S2[j]) + LIMIT_MARGIN_DEG
 
 
 class Arm():
@@ -170,6 +176,7 @@ class Arm():
         action = np.array(action, dtype=float)
         action = self._apply_limits(action)
         self.last_action = action.copy()  # what the arm really got, for the dashboard
+        self._track_motion(action)
 
         motor_action = action[:5]
         servo_step = int(np.sign(action[5]))  # -1, 0 or +1 whatever the magnitude
@@ -302,6 +309,36 @@ class Arm():
             return action
         return None
 
+    def _track_motion(self, action):
+        """Model how fast each braking joint is really turning (the firmware ramps toward
+        the commanded speed) and remember it for ENCODER_LATENCY_S."""
+        now = getattr(self, 'clock', time.monotonic)()
+        if not hasattr(self, '_motion'):
+            self._motion = {j: {'v': 0.0, 'at': now, 'history': collections.deque()} for j in STEPS_PER_DEG}
+        for j, m in self._motion.items():
+            target = ACTION_SIGN[j] * np.sign(action[j]) * joint_speed_deg_s(j, abs(action[j]))
+            dv = ACCEL_DEG_S2[j] * (now - m['at'])
+            m['v'] = min(m['v'] + dv, target) if target > m['v'] else max(m['v'] - dv, target)
+            m['at'] = now
+            m['history'].append((now, m['v']))
+            while m['history'] and m['history'][0][0] < now - ENCODER_LATENCY_S - 0.1:
+                m['history'].popleft()
+
+    def _travel_since_reading(self, j):
+        """Degrees joint j has (by the model) turned during the encoder's latency."""
+        motion = getattr(self, '_motion', {}).get(j)
+        if not motion or not motion['history']:
+            return 0.0
+        now = getattr(self, 'clock', time.monotonic)()
+        start = now - ENCODER_LATENCY_S
+        points = list(motion['history'])
+        travel = 0.0
+        for (t0, v), (t1, _) in zip(points, points[1:] + [(now, None)]):
+            lo, hi = max(t0, start), min(t1, now)
+            if hi > lo:
+                travel += v * (hi - lo)
+        return travel
+
     def _apply_limits(self, action):
         """Slow, then block, motion toward a joint's calibrated limits; block it entirely with no reading."""
         pos = self.joint_pos()
@@ -324,7 +361,12 @@ class Arm():
                 action[j] = 0
                 limited.add(j)
             elif LIMIT_SLOW_DEG[j] is None:
-                action[j] = np.sign(action[j]) * min(abs(action[j]), brake_magnitude(j, room))
+                room_now = room - moving * self._travel_since_reading(j)  # where it really is
+                if room_now <= LIMIT_MARGIN_DEG:
+                    action[j] = 0
+                    limited.add(j)
+                else:
+                    action[j] = np.sign(action[j]) * min(abs(action[j]), brake_magnitude(j, room_now))
             elif room <= LIMIT_SLOW_DEG[j]:
                 action[j] = np.sign(action[j]) * min(abs(action[j]), LIMIT_SLOW_SPEED)
 
