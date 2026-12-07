@@ -75,6 +75,12 @@
       <div class="label">CONTROLLER</div>
       <svg id="pad" viewBox="0 0 300 160" preserveAspectRatio="xMidYMid meet"></svg>
       <div id="actions"></div>
+      <button id="bt-toggle" title="Scan for and pair a Bluetooth gamepad on marty">PAIR PAD</button>
+      <div id="bt" hidden>
+        <div class="bt-head"><button id="bt-scan">SCAN</button> <span id="bt-status" class="small"></span></div>
+        <div class="small">Put the pad in pairing mode, scan, then PAIR it. The robot picks it up on its own.</div>
+        <ul id="bt-list"></ul>
+      </div>
     </section>
   </div>
 </main>

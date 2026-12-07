@@ -15,6 +15,7 @@ import zmq
 from flask import Flask, Response, abort, jsonify, request
 
 from camera.client import PORT as CAMERA_PORT, decode
+from dashboard.bluetooth import Bluetooth
 
 HOME_GRIPPER_TIMEOUT_MS = 30000  # gripper homing blocks main.py for seconds
 KEEPALIVE_S = 1.0  # stream comment when no state arrives, so a closed tab is noticed
@@ -24,8 +25,10 @@ PAGE_SESSION_COMMANDS = ('start', 'done', 'keep', 'discard', 'fumble')  # 'held'
 
 
 def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558", req_timeout_ms=1000,
-               home_timeout_ms=HOME_GRIPPER_TIMEOUT_MS, camera_addr=f"tcp://localhost:{CAMERA_PORT}"):
+               home_timeout_ms=HOME_GRIPPER_TIMEOUT_MS, camera_addr=f"tcp://localhost:{CAMERA_PORT}",
+               bluetooth=None):
     app = Flask(__name__, static_folder='static', static_url_path='/static')
+    bt = bluetooth or Bluetooth()
     ctx = zmq.Context.instance()
     latest = {'state': None, 'at': 0.0, 'seq': 0}
     arrived = threading.Condition()  # wakes /api/stream when a state comes in
@@ -145,6 +148,34 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
     @app.post('/api/cancel')
     def cancel():
         return send({'cmd': 'cancel'})
+
+    @app.post('/api/bt/scan')
+    def bt_scan():
+        bt.start_scan()
+        return jsonify({'ok': True})
+
+    @app.get('/api/bt/devices')
+    def bt_devices():
+        return jsonify({'scanning': bt.scanning, 'devices': bt.devices()})
+
+    def bt_steps(method, mac):
+        try:
+            steps = method(mac)
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        return jsonify({'ok': all(s['ok'] for s in steps), 'steps': steps})
+
+    @app.post('/api/bt/pair/<mac>')
+    def bt_pair(mac):
+        return bt_steps(bt.pair, mac)
+
+    @app.post('/api/bt/connect/<mac>')
+    def bt_connect(mac):
+        return bt_steps(bt.connect, mac)
+
+    @app.post('/api/bt/forget/<mac>')
+    def bt_forget(mac):
+        return bt_steps(bt.forget, mac)
 
     @app.get('/api/camera')
     def camera_status():

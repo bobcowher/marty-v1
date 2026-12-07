@@ -475,6 +475,65 @@ $('rec-start').onclick = () => command('/api/session/start');
 $('rec-done').onclick = () => command('/api/session/done');
 $('rec-keep').onclick = () => command('/api/session/keep');
 $('rec-discard').onclick = () => command('/api/session/discard');
+
+// ---- Bluetooth pads -------------------------------------------------------------------------
+// Opens by itself when no pad is connected. Pairing runs in the dashboard process
+// (bluetoothctl), so a slow pair never stalls the arm.
+let btOpen = false, btTimer = null, btClosedByHand = false, btBusy = false;
+function h(tag, attrs, parent) {  // an HTML element (el() makes SVG ones)
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  parent.appendChild(e);
+  return e;
+}
+function setBt(open) {
+  btOpen = open;
+  $('bt').hidden = !open;
+  $('bt-toggle').textContent = open ? 'CLOSE' : 'PAIR PAD';
+  clearInterval(btTimer);
+  btTimer = open ? setInterval(refreshBt, 1500) : null;
+  if (open) refreshBt();
+}
+$('bt-toggle').onclick = () => { btClosedByHand = btOpen; setBt(!btOpen); };
+async function refreshBt() {
+  let body;
+  try { body = await (await fetch('/api/bt/devices')).json(); } catch (e) { $('bt-status').textContent = 'dashboard not reachable'; return; }
+  if (!btBusy) $('bt-status').textContent = body.scanning ? 'SCANNING…' : `${body.devices.length} DEVICES`;
+  $('bt-scan').disabled = body.scanning || btBusy;
+  const list = $('bt-list');
+  list.replaceChildren();
+  for (const d of body.devices) {
+    const li = h('li', {}, list);
+    h('span', { class: 'dot' + (d.connected ? ' live' : d.paired ? ' wait' : '') }, li);
+    h('span', { class: 'name' }, li).textContent = d.name;
+    h('span', { class: 'mac' }, li).textContent = d.mac;
+    const actions = d.paired ? (d.connected ? ['forget'] : ['connect', 'forget']) : ['pair'];
+    for (const a of actions) {
+      const b = h('button', {}, li);
+      b.textContent = a.toUpperCase();
+      b.disabled = btBusy;
+      b.onclick = () => btAction(a, d.mac, d.name);
+    }
+  }
+}
+async function btAction(action, mac, name) {
+  btBusy = true;
+  $('bt-status').textContent = `${action.toUpperCase()} ${name}…`;
+  refreshBt();
+  try {
+    const body = await (await fetch(`/api/bt/${action}/${mac}`, { method: 'POST' })).json();
+    const failed = (body.steps || []).find(s => !s.ok);
+    $('bt-status').textContent = body.ok ? `${action.toUpperCase()} OK`
+      : `${(failed ? failed.step : action).toUpperCase()} FAILED: ${failed ? failed.output : body.error}`;
+  } catch (e) { $('bt-status').textContent = 'dashboard not reachable'; }
+  btBusy = false;
+  refreshBt();
+}
+$('bt-scan').onclick = async () => { await fetch('/api/bt/scan', { method: 'POST' }); refreshBt(); };
+setInterval(() => {
+  // Show pairing when there's no pad, unless it was closed by hand
+  if (S && !lost() && !S.pad.connected && !btOpen && !btClosedByHand) setBt(true);
+}, 1000);
 $('home-gripper').onclick = () => command('/api/home_gripper');
 
 // ---- Animation -----------------------------------------------------------------------------
