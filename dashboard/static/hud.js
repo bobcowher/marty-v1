@@ -480,6 +480,7 @@ $('rec-discard').onclick = () => command('/api/session/discard');
 // Opens by itself when no pad is connected. Pairing runs in the dashboard process
 // (bluetoothctl), so a slow pair never stalls the arm.
 let btOpen = false, btTimer = null, btClosedByHand = false, btBusy = false;
+let btResult = null;  // outcome of the last pair/connect/forget, shown until the next action
 function h(tag, attrs, parent) {  // an HTML element (el() makes SVG ones)
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -498,9 +499,13 @@ $('bt-toggle').onclick = () => { btClosedByHand = btOpen; setBt(!btOpen); };
 async function refreshBt() {
   let body;
   try { body = await (await fetch('/api/bt/devices')).json(); } catch (e) { $('bt-status').textContent = 'dashboard not reachable'; return; }
-  if (!btBusy) $('bt-status').textContent = body.scanning ? 'SCANNING…' : `${body.devices.length} DEVICES`;
+  if (!btBusy) $('bt-status').textContent = body.scanning ? 'SCANNING…' : (btResult || `${body.devices.length} DEVICES`);
   $('bt-scan').disabled = body.scanning || btBusy;
   const list = $('bt-list');
+  // Rebuild only on change: replacing the buttons every refresh eats clicks made mid-refresh
+  const key = JSON.stringify([body.devices, btBusy]);
+  if (key === list.dataset.key) return;
+  list.dataset.key = key;
   list.replaceChildren();
   for (const d of body.devices) {
     const li = h('li', {}, list);
@@ -523,13 +528,13 @@ async function btAction(action, mac, name) {
   try {
     const body = await (await fetch(`/api/bt/${action}/${mac}`, { method: 'POST' })).json();
     const failed = (body.steps || []).find(s => !s.ok);
-    $('bt-status').textContent = body.ok ? `${action.toUpperCase()} OK`
+    btResult = body.ok ? `${action.toUpperCase()} ${name}: OK`
       : `${(failed ? failed.step : action).toUpperCase()} FAILED: ${failed ? failed.output : body.error}`;
-  } catch (e) { $('bt-status').textContent = 'dashboard not reachable'; }
+  } catch (e) { btResult = 'dashboard not reachable'; }
   btBusy = false;
   refreshBt();
 }
-$('bt-scan').onclick = async () => { await fetch('/api/bt/scan', { method: 'POST' }); refreshBt(); };
+$('bt-scan').onclick = async () => { btResult = null; await fetch('/api/bt/scan', { method: 'POST' }); refreshBt(); };
 setInterval(() => {
   // Show pairing when there's no pad, unless it was closed by hand
   if (S && !lost() && !S.pad.connected && !btOpen && !btClosedByHand) setBt(true);
