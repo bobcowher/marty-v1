@@ -1,0 +1,198 @@
+"""Record demos through MartyEnv, the env a policy will run in.
+
+main.py owns the session (task, phase); the dashboard's RECORD tab and this
+recorder's pad both send it commands. The recorder follows the phase it sees in
+each observation's info['session'] and records while it is `recording` / `done_hold`.
+
+Client pad:
+    Start   start a demo (idle) / done (recording)
+    Right / left face button   keep / discard (review; Xbox B / X, 8BitDo A / Y)
+    Back    go home; during a demo, discard it
+    D-pad   start or end a fumble (its steps stay out of the action loss)
+
+Between demos (idle) the pad drives the arm without recording: the station is the
+controller, with main.py's robot pad still overriding it. Nothing is sent while a
+finished demo homes for review.
+
+Every control step is recorded, idle ones included (flagged by the shard); the
+reader filters. After done, done_steps more steps are recorded labelled done while
+the operator keeps driving or lets go, then the arm homes and the demo waits for
+keep / discard.
+"""
+import subprocess
+
+import numpy as np
+
+from marty_gym.teleop import action_from
+from marty_v1_data.dataset import DatasetShard
+
+HELLO_EVERY = 10  # ticks between status hellos while stepping (the actions keep us alive anyway)
+
+
+def git_commit(path='.'):
+    try:
+        return subprocess.run(['git', '-C', path, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                              timeout=5).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+
+
+class DemoRecorder:
+
+    def __init__(self, env, pad, root='dataset', done_steps=20, max_steps=2400, no_gripper=False,
+                 data_commit=None):
+        self.env = env
+        self.pad = pad
+        self.root = root
+        self.done_steps = done_steps
+        self.max_steps = max_steps
+        self.no_gripper = no_gripper
+        self.data_commit = git_commit() if data_commit is None else data_commit
+        self.mode = 'idle'        # idle | recording | done_hold | review
+        self.shard = None
+        self.obs = self.info = None
+        self.last_episode = 0
+        self.kept = 0
+        self.link_drops = 0
+        self.done_left = 0
+        self.ticks = 0
+        self._dpad_held = False
+
+    def status(self):
+        return {'phase': self.mode, 'episode': self.last_episode,
+                'step': self.shard.mem_ctr if self.shard is not None else 0,
+                'kept': self.kept, 'link_drops': self.link_drops, 'no_gripper': self.no_gripper}
+
+    def tick(self):
+        """One control period."""
+        self.ticks += 1
+        pad_state = self.pad.read()
+        if self.mode in ('recording', 'done_hold'):
+            self._record(pad_state)
+        else:
+            self._wait(pad_state)
+
+    # ---- not stepping: idle or reviewing ----------------------------------------------------
+    def _wait(self, pad_state):
+        _, info = self.env.observe()
+        session = info['session'] or {}
+        self.env.hello(self.status())
+        phase = session.get('phase')
+
+        if self.mode == 'review':
+            if phase == 'idle':
+                self._finish(keep=session.get('last_event') == 'keep')
+            elif self.pad.pressed('B'):
+                self.env.send_session('keep')
+            elif self.pad.pressed('X'):
+                self.env.send_session('discard')
+            return
+
+        self.env.act(self._pad_action(pad_state))  # between demos the pad just drives
+        if phase == 'recording' and session.get('episode', 0) > self.last_episode:
+            self._begin(session)
+        elif self.pad.pressed('Start') and phase == 'idle':
+            self.env.send_session('start')
+        elif self.pad.pressed('Back'):
+            self.env.request_home()
+
+    def _pad_action(self, pad_state):
+        """The pad's action; zeros when it isn't ready (sticks not centered yet, or unplugged)."""
+        action = action_from(pad_state)
+        action = np.zeros(6) if action is None else np.asarray(action, dtype=float)
+        if self.no_gripper:
+            action[5] = 0.0
+        return action
+
+    def _begin(self, session):
+        self.last_episode = session['episode']
+        print(f"\nDemo {self.last_episode}: {session['task']}. Homing...")
+        try:
+            self.obs, self.info = self.env.reset()
+        except TimeoutError as e:  # e.g. the robot's own pad took over and cancelled homing
+            self.env.send_session('discard')
+            self.pad.clear_presses()
+            self._drop(f"{e}. Discarded.")
+            return
+        self.pad.clear_presses()  # presses made while homing are stale
+        state = self.info.get('state') or {}
+        self.shard = DatasetShard(self.max_steps + self.done_steps + 1, session['task'],
+                                  control_hz=self.env.control_hz, gripper_present=not self.no_gripper,
+                                  calibration={'zeros': state.get('zeros'), 'limits': state.get('limits')},
+                                  marty_commit=state.get('commit', ''), data_commit=self.data_commit,
+                                  root=self.root)
+        self.link_drops = 0
+        self.mode = 'recording'
+        print("Recording. Start again when done, Back to throw it away, d-pad for a fumble.")
+
+    # ---- stepping ---------------------------------------------------------------------------
+    def _record(self, pad_state):
+        if self.mode == 'recording':
+            if self.pad.pressed('Back'):
+                self.env.send_session('discard')
+                self.env.request_home()
+                self._drop("Back: discarded, going home.")
+                return
+            if self.pad.pressed('Start'):
+                self.env.send_session('done')
+            dpad = any(pad_state.dpad)
+            if dpad and not self._dpad_held:
+                self.env.send_session('fumble')
+            self._dpad_held = dpad
+
+        action = self._pad_action(pad_state)
+        obs, _, _, _, info = self.env.step(action)
+
+        session_then = self.info.get('session') or {}  # the session as it was for self.obs
+        done = self.mode == 'done_hold'
+        fumbling = bool(session_then.get('fumble')) and not done
+        link_ok = bool(info['link_ok'])
+        self.shard.store(self.obs, action, {**self.info, 'link_ok': link_ok,
+                                            'applied_action': info.get('applied_action')},
+                         done=done, exclude_action=fumbling or not link_ok)
+        if not link_ok and not fumbling:
+            self.link_drops += 1
+        self.obs, self.info = obs, info
+        if self.ticks % HELLO_EVERY == 0:
+            self.env.hello(self.status())
+
+        phase = (info['session'] or {}).get('phase')
+        if self.mode == 'recording':
+            if phase == 'done_hold':
+                self.mode, self.done_left = 'done_hold', self.done_steps
+                print(f"Done. Keep driving or let go: {self.done_steps} more steps are recorded as done.")
+            elif phase != 'recording':
+                self._drop("Discarded.")
+            elif self.shard.mem_ctr >= self.max_steps:
+                self.env.send_session('discard')
+                self._drop(f"No done in {self.max_steps} steps: discarded.")
+        elif self.mode == 'done_hold':
+            self.done_left -= 1
+            if phase != 'done_hold':
+                self._drop("Discarded.")
+            elif self.done_left <= 0:
+                self.env.send_session('held')
+                self.env.request_home()
+                self.mode = 'review'
+                print("Going home. Right face button to keep, left to discard (8BitDo: A / Y; Xbox: B / X), "
+                      "or KEEP / DISCARD on the dashboard.")
+
+    def _drop(self, message):
+        print(message)
+        self.shard = None
+        self.mode = 'idle'
+        self.pad.clear_presses()  # a Start pressed before the demo closed must not open the next one
+        self.pad.buzz(2)
+
+    def _finish(self, keep):
+        if keep:
+            path = self.shard.save()
+            self.kept += 1
+            self.pad.buzz(3 if self.link_drops else 1)
+            print(f"Kept {path}. {self.kept} kept this session.")
+        else:
+            self.pad.buzz(2)
+            print("Discarded.")
+        self.shard = None
+        self.mode = 'idle'
+        self.pad.clear_presses()  # a Start pressed before the demo closed must not open the next one
