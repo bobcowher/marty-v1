@@ -154,7 +154,7 @@ def test_state_carries_session_control_and_clients(arm):
     finally:
         link.close()
     json.dumps(s)
-    assert s['protocol'] == 1
+    assert s['protocol'] == 2
     assert s['control'] == {'client': None, 'age_ms': None, 'link_stops': 0}
     assert s['clients'] == []
     assert s['session']['phase'] == 'idle'
@@ -178,3 +178,23 @@ def test_handle_set_task_and_session_commands(arm):
         {'ok': False, 'error': "can't keep while recording"}
     assert handle({'cmd': 'session', 'command': 'explode'}, cal, session)['ok'] is False
     assert handle({'cmd': 'set_task', 'task': 'x'}, cal, None)['ok'] is False
+
+
+def test_handle_routes_bt_commands(arm):
+    class Bt:
+        def __init__(self):
+            self.requests = []
+
+        def snapshot(self):
+            return {'devices': [], 'scanning': False, 'busy': None, 'last': None}
+
+        def request(self, action, mac):
+            self.requests.append((action, mac))
+            return {'ok': True, 'job': 1}
+    bt = Bt()
+    cal = Calibration(arm, say=lambda t: None)
+    assert handle({'cmd': 'bt', 'action': 'devices'}, cal, bt=bt) == {
+        'ok': True, 'devices': [], 'scanning': False, 'busy': None, 'last': None}
+    assert handle({'cmd': 'bt', 'action': 'pair', 'mac': 'AA:BB:CC:DD:EE:FF'}, cal, bt=bt) == {'ok': True, 'job': 1}
+    assert bt.requests == [('pair', 'AA:BB:CC:DD:EE:FF')]
+    assert handle({'cmd': 'bt', 'action': 'devices'}, cal)['ok'] is False   # no worker

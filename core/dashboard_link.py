@@ -82,9 +82,18 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
     }
 
 
-def handle(cmd, calibration, session=None, start_check=lambda: None):
-    """Run one dashboard command; {'ok': True} or {'ok': False, 'error': ...}."""
+def handle(cmd, calibration, session=None, start_check=lambda: None, bt=None):
+    """Run one dashboard command; {'ok': True} or {'ok': False, 'error': ...}.
+
+    bt commands ({'cmd': 'bt', 'action': ..., 'mac': ...}) go to a BtWorker, which never
+    blocks: 'devices' answers with its snapshot, the rest start a job."""
     name = cmd.get('cmd')
+    if name == 'bt':
+        if bt is None:
+            return {'ok': False, 'error': 'no bluetooth'}
+        if cmd.get('action') == 'devices':
+            return {'ok': True, **bt.snapshot()}
+        return bt.request(cmd.get('action'), cmd.get('mac'))
     if name in ('set_task', 'session') and session is None:
         return {'ok': False, 'error': 'no session'}
     if name == 'set_task':

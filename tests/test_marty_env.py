@@ -7,6 +7,8 @@ import time
 import numpy as np
 import pytest
 import zmq
+
+from marty_gym import protocol
 from PIL import Image
 
 from marty_gym import make_env
@@ -36,7 +38,7 @@ class FakeRobot:
         self.answer_home = True
         self.lock = threading.Lock()
         self.state = {
-            'protocol': 1, 'joint_pos': [1, 2, 3, 4, 5],
+            'protocol': protocol.PROTOCOL_VERSION, 'joint_pos': [1, 2, 3, 4, 5],
             'gripper': {'position': 550, 'homed': True, 'open': 100, 'closed': 1000},
             'control': {'client': NAME, 'age_ms': 5.0, 'link_stops': 0}, 'clients': [],
             'session': {'task': '', 'phase': 'idle', 'episode': 0, 'event_seq': 0,
@@ -168,7 +170,7 @@ def test_joint_vel_from_state_times(env, robot):
 
 
 def test_protocol_mismatch_refused(env, robot):
-    robot.update(protocol=2)
+    robot.update(protocol=protocol.PROTOCOL_VERSION + 1)
     time.sleep(0.05)
     with pytest.raises(RuntimeError):
         env.observe()

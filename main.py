@@ -2,6 +2,8 @@ import time
 
 from pygame_controllers import Pad
 
+from core.bluetooth import Bluetooth
+from core.bt_worker import BtWorker
 from core.calibration import Calibration
 from core.control_link import ControlLink, arbitrate
 from core.controller import action_from, on_disconnect, presses
@@ -25,6 +27,7 @@ command_interval = 1.0 / COMMAND_RATE_HZ
 
 calibration = Calibration(robot, say=VoicePublisher().say)
 dashboard = DashboardLink()
+bt = BtWorker(Bluetooth())  # bluetoothctl on worker threads; the loop only reads snapshots
 STATE_EVERY = 1  # publish state every loop (50 Hz): clients step at 20 Hz and want it fresh
 
 # Clients (envs, recorders) on PULL 5560, and the demo-recording session
@@ -77,7 +80,7 @@ while True:
             home_requester = msg['client']
             print(f"HOME: going home for {home_requester}")
 
-    if dashboard.poll(lambda cmd: handle(cmd, calibration, session, start_check)):
+    if dashboard.poll(lambda cmd: handle(cmd, calibration, session, start_check, bt=bt)):
         # Gripper homing blocked for seconds; presses made while waiting are
         # stale (a stale Start would lock a zero)
         pad.clear_presses()

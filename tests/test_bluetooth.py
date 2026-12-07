@@ -4,7 +4,7 @@ import time
 import pytest
 
 from dashboard.app import create_app
-from dashboard.bluetooth import Bluetooth
+from core.bluetooth import Bluetooth
 
 MAC = 'AA:BB:CC:DD:EE:FF'
 OTHER = '11:22:33:44:55:66'

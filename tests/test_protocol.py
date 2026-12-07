@@ -13,7 +13,7 @@ def test_builders_round_trip_through_parse():
             session_msg('a', 3, 'start'), home_msg('a', 4)]
     assert [m['kind'] for m in msgs] == ['action', 'hello', 'session', 'home']
     for m in msgs:
-        assert m['v'] == protocol.PROTOCOL_VERSION == 1
+        assert m['v'] == protocol.PROTOCOL_VERSION == 2
         assert parse(m) == m
 
 
@@ -25,7 +25,7 @@ def valid_action(**over):
 
 @pytest.mark.parametrize('msg', [
     [],
-    valid_action(v=2),
+    valid_action(v=protocol.PROTOCOL_VERSION + 1),
     {k: v for k, v in valid_action().items() if k != 'client'},
     valid_action(client=''),
     valid_action(kind='fly'),

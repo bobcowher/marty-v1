@@ -13,7 +13,7 @@ COMMAND_PORT (REP). Clients PUSH messages to CONTROL_PORT (main.py PULLs):
 import math
 import time
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2  # 2: bt commands on the command port (2026-12-06)
 STATE_PORT = 5557
 COMMAND_PORT = 5558
 CAMERA_PORT = 5559

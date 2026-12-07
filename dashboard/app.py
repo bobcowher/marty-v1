@@ -15,7 +15,7 @@ import zmq
 from flask import Flask, Response, abort, jsonify, request
 
 from camera.client import PORT as CAMERA_PORT, decode
-from dashboard.bluetooth import Bluetooth
+from core.bluetooth import Bluetooth
 
 HOME_GRIPPER_TIMEOUT_MS = 30000  # gripper homing blocks main.py for seconds
 KEEPALIVE_S = 1.0  # stream comment when no state arrives, so a closed tab is noticed

@@ -1,6 +1,6 @@
-"""Pair gamepads from the dashboard by driving bluetoothctl (BlueZ).
+"""Pair gamepads by driving bluetoothctl (BlueZ).
 
-Runs in the dashboard process, never main.py: Bluetooth calls take seconds and must
+Runs on core.bt_worker.BtWorker's threads, never main.py's loop: Bluetooth calls take seconds and must
 not stall the arm loop. main.py picks up a newly connected pad by itself (hot-plug).
 A MAC is checked against MAC_RE before it reaches a subprocess.
 """

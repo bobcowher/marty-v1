@@ -6,7 +6,7 @@ import pytest
 import zmq
 
 from core.control_link import ControlLink, arbitrate
-from marty_gym.protocol import action_msg, hello_msg, home_msg, session_msg
+from marty_gym.protocol import PROTOCOL_VERSION, action_msg, hello_msg, home_msg, session_msg
 
 MOVE = [0.5, 0, 0, 0, 0, 0]
 ZERO = [0, 0, 0, 0, 0, 0]
@@ -77,7 +77,7 @@ def test_control_released_after_1s_silence(rig):
 def test_bad_messages_are_ignored(rig):
     link, send, now = rig
     bad = action_msg('A', 1, MOVE)
-    bad['v'] = 2
+    bad['v'] = PROTOCOL_VERSION + 1
     assert send(bad) == []
     assert send(b'junk', raw=True) == []
     assert send({**action_msg('A', 1, MOVE), 'action': [0] * 7}) == []
