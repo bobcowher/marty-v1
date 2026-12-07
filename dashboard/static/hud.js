@@ -180,7 +180,7 @@ function renderGauge(j) {
   const live = S && S.joint_pos[j] !== null;
   let off = null;
   if (!S) off = '—';
-  else if (!S.encoders_ok[j] && !lim) off = 'NO ENCODER';
+  else if (!S.encoders_ok[j]) off = (S.encoder_status ? S.encoder_status[j] : 'no encoder').toUpperCase();
   else if (!lim) off = 'NOT ZEROED';
   else if (!live) off = 'NO READING';
   g.box.classList.toggle('off', !!off);
@@ -196,7 +196,7 @@ function renderGauge(j) {
     g.parts.needle.style.visibility = live ? 'visible' : 'hidden';
   }
   g.value.textContent = off || `${shown[j].toFixed(1)}°`;
-  g.sub.textContent = S && S.zeros[j] !== null ? `ZERO ${S.zeros[j]}` : (j === 0 ? 'ENCODER COMING' : 'ZERO NOT SET');
+  g.sub.textContent = S && S.zeros[j] !== null ? `ZERO ${S.zeros[j]}` : 'ZERO NOT SET';
   const calibrating = S && S.calibrating !== null;
   g.btn.disabled = lost() || busy || calibrating || !S || !S.encoders_ok[j];
   g.box.classList.toggle('cal', !!S && S.calibrating === j);

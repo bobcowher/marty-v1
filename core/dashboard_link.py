@@ -33,6 +33,14 @@ def pad_info(pad_state, name):
     }
 
 
+ENCODER_FAULTS = {-1: 'no sensor', -2: 'no magnet', -3: 'read error', -4: 'no mux'}
+
+
+def encoder_status(raw):
+    """'ok', or why the firmware has no angle for this encoder."""
+    return 'ok' if raw >= 0 else ENCODER_FAULTS.get(raw, 'no sensor')
+
+
 def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=False):
     """Everything the dashboard shows, JSON-serializable (None where unknown).
 
@@ -52,6 +60,7 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
                     'slow': round(slow_zone_deg(j), 1)}
                    if j in cal else None for j in range(len(JOINT_NAMES))],
         'encoders_ok': [raw >= 0 for raw in arm.encoders],
+        'encoder_status': [encoder_status(raw) for raw in arm.encoders],
         'calibrating': calibration.joint,
         'awaiting_confirm': calibration.awaiting_confirm,
         'message': calibration.message,

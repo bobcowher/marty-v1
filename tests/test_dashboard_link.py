@@ -134,3 +134,11 @@ def test_state_has_monotonic_timestamp(arm):
     before = time.monotonic()
     s = state(arm, Calibration(arm, say=lambda t: None))
     assert before <= s['t'] <= time.monotonic()
+
+
+def test_state_says_why_each_encoder_is_down(arm):
+    # Firmware codes: -1 no sensor answering, -2 no magnet, -3 read failed, -4 mux not answering
+    arm.encoders = [-1, 2048, -2, -3, -4]
+    s = state(arm, Calibration(arm, say=lambda t: None))
+    assert s['encoder_status'] == ['no sensor', 'ok', 'no magnet', 'read error', 'no mux']
+    assert s['encoders_ok'] == [False, True, False, False, False]
