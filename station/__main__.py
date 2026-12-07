@@ -1,6 +1,6 @@
 """Run the station: python -m station --robot marty.local  (or ./station.sh)
 
-Serves the HUD on http://localhost:8080, drives marty from this machine's pad, and records
+Serves the HUD on http://localhost:8090, drives marty from this machine's pad, and records
 demos to --root. Starts without a pad (the page still works); plug one in any time.
 """
 import argparse
@@ -29,7 +29,7 @@ def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--robot', default='marty.local', help="marty's host name or address")
-    parser.add_argument('--port', type=int, default=8080, help="web page port on this machine")
+    parser.add_argument('--port', type=int, default=8090, help="web page port on this machine")
     parser.add_argument('--root', default='dataset', help="where demo shards go")
     parser.add_argument('--no-gripper', action='store_true', help="the gripper is out: its action stays 0")
     parser.add_argument('--video-fps', type=float, default=0,

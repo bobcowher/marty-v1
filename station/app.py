@@ -2,7 +2,7 @@
 
 Everything about marty comes through one marty_client.Marty (shared with the station's
 control loop and recorder), so the camera crosses Wi-Fi once and the browser's video is
-local. Open http://localhost:8080 on the station machine.
+local. Open http://localhost:8090 on the station machine.
 """
 import json
 import threading
