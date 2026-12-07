@@ -11,6 +11,7 @@ COMMAND_PORT (REP). Clients PUSH messages to CONTROL_PORT (main.py PULLs):
     home     ask main.py to home the arm
 """
 import math
+import re
 import time
 
 PROTOCOL_VERSION = 2  # 2: bt commands on the command port (2026-12-06)
@@ -69,3 +70,15 @@ def parse(msg):
         if msg.get('status') is not None and not isinstance(msg['status'], dict):
             raise ValueError("hello status must be an object")
     return msg
+
+
+# bt commands on COMMAND_PORT carry a MAC; it is checked before it reaches bluetoothctl
+MAC_RE = re.compile(r'([0-9A-F]{2}:){5}[0-9A-F]{2}')
+
+
+def checked_mac(mac):
+    """The MAC upper-cased, or ValueError if it isn't one (fullmatch: no trailing newline)."""
+    mac = str(mac).upper()
+    if not MAC_RE.fullmatch(mac):
+        raise ValueError(f"not a Bluetooth address: {mac!r}")
+    return mac

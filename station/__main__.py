@@ -1,0 +1,57 @@
+"""Run the station: python -m station --robot marty.local  (or ./station.sh)
+
+Serves the HUD on http://localhost:8080, drives marty from this machine's pad, and records
+demos to --root. Starts without a pad (the page still works); plug one in any time.
+"""
+import argparse
+import os
+import socket
+
+from station.app import create_app
+from station.control import ControlLoop, SnapshotPad
+from station.recorder import DemoRecorder, git_commit
+
+CONTROL_HZ = 20
+
+
+def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0.0):
+    """(Flask app, ControlLoop) on one Marty connection. The loop isn't started."""
+    from marty_gym.env import MartyEnv
+    import marty_v1_data
+    pad = SnapshotPad(pad)
+    env = MartyEnv(marty, control_hz=CONTROL_HZ)
+    recorder = DemoRecorder(env, pad, root=root, no_gripper=no_gripper,
+                            data_commit=git_commit(os.path.dirname(marty_v1_data.__file__)))
+    app = create_app(marty, pad_info=pad.info, video_min_gap_s=video_min_gap_s)
+    return app, ControlLoop(recorder, hz=CONTROL_HZ)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--robot', default='marty.local', help="marty's host name or address")
+    parser.add_argument('--port', type=int, default=8080, help="web page port on this machine")
+    parser.add_argument('--root', default='dataset', help="where demo shards go")
+    parser.add_argument('--no-gripper', action='store_true', help="the gripper is out: its action stays 0")
+    parser.add_argument('--video-fps', type=float, default=0,
+                        help="cap the page's video (0 = every frame; ~10 when running on marty)")
+    args = parser.parse_args()
+
+    os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')  # the pad needs no window
+    from pygame_controllers import Pad
+    from marty_client import Marty
+
+    marty = Marty(args.robot, client_name=f"station@{socket.gethostname()}")
+    pad = Pad(wait=False)
+    app, loop = make_station(marty, pad, root=args.root, no_gripper=args.no_gripper,
+                             video_min_gap_s=1.0 / args.video_fps if args.video_fps else 0.0)
+    loop.start()
+    print(f"Station for {args.robot}: http://localhost:{args.port}")
+    try:
+        app.run(host='0.0.0.0', port=args.port, threaded=True)
+    finally:
+        loop.stop()
+        marty.close()
+
+
+if __name__ == '__main__':
+    main()

@@ -43,3 +43,20 @@ def action_from(state):
     else:
         action[2] = 0
     return action
+
+
+def pad_info(pad_state, name):
+    """The pad as the HUD shows it; just connected/name when unplugged."""
+    if pad_state is None or not pad_state.connected:
+        return {'connected': False, 'name': None}
+    return {
+        'connected': True,
+        'ready': pad_state.ready,
+        'name': name,
+        'left_x': round(pad_state.left_x, 2),
+        'left_y': round(pad_state.left_y, 2),
+        'right_x': round(pad_state.right_x, 2),
+        'right_y': round(pad_state.right_y, 2),
+        'buttons': dict(pad_state.buttons),
+        'dpad': list(pad_state.dpad),
+    }

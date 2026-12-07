@@ -2,7 +2,8 @@
 
 State goes out as JSON on a PUB socket (5557); commands come in on a REP
 socket (5558), polled without blocking once per control loop. The dashboard
-is a separate process (dashboard/app.py), so a fault there can't stall the arm.
+(the station, station/app.py) is a separate process, usually on another machine,
+so a fault there can't stall the arm.
 """
 import math
 import time
@@ -12,26 +13,10 @@ import zmq
 from core.calibration import JOINT_NAMES
 from core.robot import slow_zone_deg
 from marty_gym.protocol import PROTOCOL_VERSION
+from marty_gym.teleop import pad_info  # noqa: F401  (state() uses it; shared with the station)
 
 STATE_PORT = 5557
 COMMAND_PORT = 5558
-
-
-def pad_info(pad_state, name):
-    """The pad as the dashboard shows it; just connected/name when unplugged."""
-    if pad_state is None or not pad_state.connected:
-        return {'connected': False, 'name': None}
-    return {
-        'connected': True,
-        'ready': pad_state.ready,
-        'name': name,
-        'left_x': round(pad_state.left_x, 2),
-        'left_y': round(pad_state.left_y, 2),
-        'right_x': round(pad_state.right_x, 2),
-        'right_y': round(pad_state.right_y, 2),
-        'buttons': dict(pad_state.buttons),
-        'dpad': list(pad_state.dpad),
-    }
 
 
 ENCODER_FAULTS = {-1: 'no sensor', -2: 'no magnet', -3: 'read error', -4: 'no mux'}

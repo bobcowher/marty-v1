@@ -10,7 +10,7 @@ import time
 
 from flask import Flask, Response, abort, jsonify, request
 
-from core.bluetooth import checked
+from marty_gym.protocol import checked_mac as checked
 
 HOME_GRIPPER_TIMEOUT_S = 30   # gripper homing blocks main.py for seconds
 COMMAND_TIMEOUT_S = 1.0

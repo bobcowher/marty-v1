@@ -1,7 +1,7 @@
 #!/bin/bash
 # Push the current branch and pull it on marty, then (re)install and restart the
-# services (marty: main.py; marty-dashboard: the web page on port 8080;
-# marty-camera: camera frames on ZMQ 5559).
+# services (marty: main.py; marty-camera: camera frames on ZMQ 5559). The web page
+# is the station (./station.sh), run on the machine collecting demos, not on marty.
 #
 #   ./deploy.sh                      code only
 #   ./deploy.sh firmware             also flash the main firmware, then restart the service
@@ -35,10 +35,11 @@ ssh "$HOST" "cd ~/marty-v1 \
     && git checkout -q $BRANCH \
     && git pull -q --ff-only origin $BRANCH \
     && mkdir -p ~/.config/systemd/user \
-    && cp marty.service marty-dashboard.service marty-camera.service ~/.config/systemd/user/ \
+    && cp marty.service marty-camera.service ~/.config/systemd/user/ \
+    && (systemctl --user disable -q --now marty-dashboard 2>/dev/null; rm -f ~/.config/systemd/user/marty-dashboard.service; true) \
     && systemctl --user daemon-reload \
-    && systemctl --user enable -q marty marty-dashboard marty-camera \
-    && systemctl --user restart marty-dashboard marty-camera \
+    && systemctl --user enable -q marty marty-camera \
+    && systemctl --user restart marty-camera \
     && git log --oneline -1"
 
 if [ -n "$SKETCH" ]; then

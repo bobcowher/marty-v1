@@ -11,5 +11,17 @@ version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = ["gymnasium>=1.0", "pyzmq", "numpy", "Pillow"]
 
+[project.optional-dependencies]
+# The station (web app + pad + recorder), run where demos are collected:
+#   pip install -e '.[station]'   (marty itself doesn't need these)
+station = [
+    "flask",
+    "pygame-controllers @ git+https://github.com/bobcowher/pygame-controllers@v0.2.0",
+    "marty-v1-data @ git+https://github.com/bobcowher/marty-v1-data@32089b1",
+]
+
 [tool.setuptools]
-packages = ["marty_gym", "marty_client"]
+packages = ["marty_gym", "marty_client", "station"]
+
+[tool.setuptools.package-data]
+station = ["static/*"]

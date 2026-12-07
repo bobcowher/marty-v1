@@ -8,17 +8,11 @@ import re
 import subprocess
 import threading
 
-MAC_RE = re.compile(r'([0-9A-F]{2}:){5}[0-9A-F]{2}')
+from marty_gym.protocol import MAC_RE, checked_mac as checked  # noqa: F401
+
 TIMEOUT_S = 20
 SCAN_S = 15
 DEVICE_LINE = re.compile(r'^Device (\S+) (.*)$')
-
-
-def checked(mac):
-    mac = str(mac).upper()
-    if not MAC_RE.fullmatch(mac):
-        raise ValueError(f"not a Bluetooth address: {mac!r}")
-    return mac
 
 
 class Bluetooth:

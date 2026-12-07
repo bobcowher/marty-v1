@@ -67,18 +67,21 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
 ## Architecture
 
 - `firmware/firmware.ino` — Arduino: non-blocking velocity control via `micros()` timing, servo via `Servo.h`
-- `main.py` — 50Hz control loop; Start locks a calibration zero, Back goes home; publishes state to the dashboard
+- `main.py` — 50Hz control loop; Start locks a calibration zero, Back goes home; publishes state (5557), takes commands (5558) and client actions (5560)
 - `core/` — runs on the robot
   - `robot.py` — `Arm` class: serial interface, sends `MOVE` commands, tracks position
   - `gripper.py` — bus-servo gripper driver and homing
   - `controller.py` — 8BitDo joystick mapping with deadzone and scaling
   - `calibration.py` — set one joint's zero, and its spoken prompts
-  - `dashboard_link.py` — ZMQ link to the dashboard: state out (5557), commands in (5558)
+  - `dashboard_link.py` — state out (5557), commands in (5558): calibration, sessions, Bluetooth
+  - `bluetooth.py`, `bt_worker.py` — pad pairing via bluetoothctl, on worker threads so the loop never waits
 - `voice/` — robot voice (runs on the desktop for now); `link.py` is the ZMQ bridge: `main.py` publishes prompts, `python -m voice.link` speaks them
-- `dashboard/` — Flask web page on port 8080 (`marty-dashboard.service`): pick a joint to calibrate, watch live angles
   - `control_link.py` — clients (envs, recorders) on PULL 5560: actions held 100 ms, one controller, the robot's pad wins
-  - `session.py` — the demo-recording session (task, phase) the dashboard and recorders drive
-- `marty_gym/` — pip-installable (`pyproject.toml` at the root): `MartyEnv`, a Gym env that drives marty over the network, plus the wire protocol, pad mapping and camera client it shares with main.py
+  - `session.py` — the demo-recording session (task, phase) the station drives
+- `marty_client/` — the interface layer: `Marty`, one connection to the robot (state, actions, commands, one camera stream). The env, the station and a deployment runtime all use it
+- `marty_gym/` — `MartyEnv`, a Gym env on `Marty`, plus the wire protocol and pad mapping it shares with main.py
+- `station/` — the web app, run where demos are collected (`./station.sh`, http://localhost:8080): the HUD, this machine's pad driving the arm, and the demo recorder. Talks to marty over the network; marty runs no web server
+- `pyproject.toml` — pip-installs `marty_gym`, `marty_client` and `station` (`pip install -e '.[station]'` for the station's extras)
 - `tools/` — run by hand from the repo root, e.g. `python -m tools.encoder_check`
   - `check_home.py` — `deploy.sh` runs it to refuse a flash unless the arm is at home
   - `encoder_check.py` — moves the shoulder ~9° and back, compares encoder change to step count
@@ -142,8 +145,8 @@ SG90 servo is too weak for the current gripper design and the sliders stick unde
 
 Each joint's range and home are fixed in `robot.py` (`JOINT_RANGES`). Calibrating a joint only sets where its zero is; the limits and home follow from that.
 
-1. **Check the robot is up.** `ssh marty 'systemctl --user is-active marty marty-dashboard'` should say `active` twice. If not, run `./deploy.sh`.
-2. **Open the dashboard:** http://marty.local:8080. Each joint has a gauge: its range as an arc, amber slow zones near the limits, a green home tick, the live angle and the saved zero.
+1. **Check the robot is up.** `ssh marty 'systemctl --user is-active marty marty-camera'` should say `active` twice. If not, run `./deploy.sh`.
+2. **Start the station and open it:** `./station.sh`, then http://localhost:8080. Each joint has a gauge: its range as an arc, amber slow zones near the limits, a green home tick, the live angle and the saved zero.
 3. **(Optional) start the voice on the desktop** so Marty speaks the prompts: `python -m voice.link`.
 4. **Click Calibrate on a joint.** Marty says e.g. "Elbow: move to rest, then press Start". Jog the joint to its zero pose with the sticks:
 
@@ -180,7 +183,7 @@ The firmware reads one encoder every 20ms in rotation at 400kHz, so a read never
 
 Two per-joint signs in `robot.py` connect the pieces. `ANGLE_SIGN` sets which way is positive and `ACTION_SIGN` says which way a positive action turns the angle. Both are −1 for the shoulder (forward positive) and +1 for the elbow (positive from rest toward the far end); set them for each new joint before calibrating it.
 
-### Calibration (dashboard + Start button)
+### Calibration (station page + the robot pad)
 
 `calibration.json` on the robot (not in git) stores only each joint's `zero_raw`, the raw encoder count at its zero pose. On load, `JOINT_RANGES` adds `min_limit`, `max_limit` and `home` (degrees from zero):
 
@@ -194,9 +197,9 @@ Two per-joint signs in `robot.py` connect the pieces. `ANGLE_SIGN` sets which wa
 
 A joint without a saved zero has no limits or home (the base, until its encoder goes in). Home is the pose that sits well with gravity when power is off.
 
-The dashboard (`dashboard/app.py`, port 8080) is its own service, so a fault there can't stall the control loop. `main.py` publishes state as JSON on ZMQ PUB 5557 at 25 Hz (joints, calibration, gripper, the pad's sticks and buttons, the command sent this loop, homing) and answers commands on ZMQ REP 5558: `{"cmd": "calibrate", "joint": j}`, `{"cmd": "home_gripper"}`, `{"cmd": "cancel"}`.
+The station (`station/app.py`, port 8080 on the station machine) is a separate process, so a fault there can't stall the control loop. `main.py` publishes state as JSON on ZMQ PUB 5557 at 25 Hz (joints, calibration, gripper, the pad's sticks and buttons, the command sent this loop, homing) and answers commands on ZMQ REP 5558: `{"cmd": "calibrate", "joint": j}`, `{"cmd": "home_gripper"}`, `{"cmd": "cancel"}`, `{"cmd": "set_task", ...}`, `{"cmd": "session", ...}`, and `{"cmd": "bt", "action": "devices|scan|pair|connect|forget", "mac": ...}` (Bluetooth jobs start at once and run on a worker thread; `devices` returns the job's result when it's done).
 
-The page (`dashboard/static/`: `index.html`, `hud.css`, `hud.js`) gets that state over server-sent events (`GET /api/stream`; `GET /api/state` for a single snapshot). On screen:
+The page (`station/static/`: `index.html`, `hud.css`, `hud.js`) gets that state over server-sent events (`GET /api/stream`; `GET /api/state` for a single snapshot). On screen:
 
 - **Header:** link status, mode (DRIVING / HOMING / CALIBRATING / IDLE), pad status (green live, amber "center sticks", red none), update rate.
 - **Camera:** the live feed from the camera service (below), with resolution and fps; static and "NO SIGNAL" when it isn't running.
@@ -222,7 +225,7 @@ for frame in cam.frames():    # every frame in order (a recorder)
     rgb = frame.image()       # H x W x 3 uint8
 ```
 
-The dashboard is just another consumer: it relays frames to the page at `/video` and reports `/api/camera`.
+The station shares one camera subscription between the recorder and the page: it relays frames to the page at `/video` and reports `/api/camera`. Frames are re-encoded at JPEG quality 80 on marty (~31 KiB at 640x360), because Wi-Fi is the bottleneck.
 
 ### Voice
 
@@ -253,3 +256,13 @@ Enforced in `Arm.step()`, which every action goes through (robot pad, homing, an
 The margins cover encoder latency: the reading reaches Python up to ~200ms late. Measured stops on the shoulder land 0.4–0.6° inside the limit.
 
 These are software limits. If Python dies mid-move, the firmware's 150ms command watchdog is what stops the motors.
+
+## Recording demos (the station)
+
+Run the station on the machine that collects demos, with a pad plugged into that machine:
+
+    ./station.sh [--robot marty.local] [--no-gripper] [--root dataset]
+
+Open http://localhost:8080. The station pad drives the arm whenever the station runs; the robot's own pad still overrides it, and calibration jogging stays on the robot pad. On the RECORD tab type a task, then press Start on the station pad (or START on the page). Start again = done; 20 more steps are recorded as done, then the arm homes. The right face button keeps the demo, the left discards it (Xbox B / X, 8BitDo A / Y). Back goes home and discards. D-pad marks a fumble. Shards land in `--root` (the `dataset/` symlink by default, see marty-v1-data for the format and loader).
+
+Setup on a new station machine: `pip install -e '.[station]'` into the conda env `station.sh` activates (`marty-v1`).
