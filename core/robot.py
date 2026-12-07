@@ -59,6 +59,8 @@ STEPS_PER_DEG = {4: 3200 / 360}
 MAX_STEP_RATE = {4: 1200}  # firmware cap, steps/s (E1_MAX_RATE)
 ACCEL_DEG_S2 = {4: 4000 / (3200 / 360)}  # firmware E1_ACCEL 4000 steps/s^2, ~450 deg/s^2
 GRIPPER_OPEN = -1  # gripper step direction that opens it
+GRIPPER_SCAN_S = 1.0  # how often to look for an unplugged gripper
+GRIPPER_DROP_S = 1.0  # silent this long = unplugged; shorter dropouts recover in place
 GRIPPER_HOME_STALL_LOOPS = 10  # homing stops waiting on a gripper whose goal hasn't moved this many loops
 LIMIT_SLOW_SPEED = 0.15  # ~5 deg/s on the shoulder, ~1 deg of overshoot
 LIMIT_MARGIN_DEG = 1.0   # block motion toward a limit this far short of it
@@ -146,7 +148,10 @@ class Arm():
         # Clear any startup messages
         self.server.reset_input_buffer()
 
-        # XR3230 bus servo on its own USB board; None if it isn't plugged in
+        # XR3230 bus servo on its own USB board; None if it isn't plugged in.
+        # Hot-pluggable: _read_gripper scans for it while it's missing.
+        self._mega_port = serial_interface
+        self._gripper_scan = Gripper.connect
         self.gripper = Gripper.connect(exclude=serial_interface)
 
         # Position tracking (from step counts + servo angle)
@@ -215,8 +220,33 @@ class Arm():
         return self.position
 
     def _read_gripper(self):
+        self._hot_plug_gripper()
         if self.gripper:
             self.position[5] = self.gripper.position()
+
+    def _hot_plug_gripper(self):
+        """Drop a gripper that has been silent GRIPPER_DROP_S (its board was unplugged and the
+        port is dead), and look for one at most every GRIPPER_SCAN_S while there's none."""
+        scan = getattr(self, '_gripper_scan', None)
+        if scan is None:
+            return  # built without __init__ (tests): no hot-plug
+        now = getattr(self, 'clock', time.monotonic)()
+        g = self.gripper
+        if g is not None:
+            if not getattr(g, '_lost', False):
+                self._gripper_lost_at = None
+            elif getattr(self, '_gripper_lost_at', None) is None:
+                self._gripper_lost_at = now
+            elif now - self._gripper_lost_at >= GRIPPER_DROP_S:
+                print("Gripper gone - looking for it again")
+                g.close()
+                self.gripper = None
+                self._gripper_lost_at = None
+                self._gripper_scan_at = now + GRIPPER_SCAN_S
+            return
+        if now >= getattr(self, '_gripper_scan_at', 0.0):
+            self._gripper_scan_at = now + GRIPPER_SCAN_S
+            self.gripper = scan(self._mega_port, quiet=True)
 
     def _read_state(self):
         """Read and parse any available state updates from the robot."""

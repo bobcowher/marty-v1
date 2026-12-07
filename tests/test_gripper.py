@@ -208,3 +208,16 @@ def test_unreadable_limits_file_locks(tmp_path):
     p = tmp_path / 'g.json'
     p.write_text('not json')
     assert gripper.load_limits(str(p)) is None
+
+
+def test_quiet_connect_prints_nothing_without_a_port(monkeypatch, capsys):
+    monkeypatch.setattr(gripper.list_ports, 'comports', lambda: [])
+    assert gripper.Gripper.connect(exclude=None, quiet=True) is None
+    assert capsys.readouterr().out == ''
+
+
+def test_close_closes_the_port():
+    mock = MockServo(position=250)
+    mock.close = lambda: setattr(mock, 'closed', True)
+    gripper.Gripper(mock).close()
+    assert mock.closed
