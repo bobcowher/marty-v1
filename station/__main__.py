@@ -5,7 +5,6 @@ demos to --root. Starts without a pad (the page still works); plug one in any ti
 """
 import argparse
 import os
-import socket
 
 from station.app import create_app
 from station.control import ControlLoop, SnapshotPad
@@ -43,7 +42,7 @@ def main():
     from pygame_controllers import Pad
     from marty_client import Marty
 
-    marty = Marty(args.robot, client_name=f"station@{socket.gethostname()}")
+    marty = Marty(args.robot, role='station')
     pad = Pad(wait=False)
     app, loop = make_station(marty, pad, root=args.root, no_gripper=args.no_gripper,
                              video_min_gap_s=1.0 / args.video_fps if args.video_fps else 0.0,

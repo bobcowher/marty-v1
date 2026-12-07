@@ -98,3 +98,18 @@ def test_act_sends_without_waiting():
         assert robot.kinds('action')[-1]['action'][0] == 0.5
     finally:
         env.close(); robot.close()
+
+
+def test_default_client_name_is_unique_per_process():
+    # Two clients on one machine with the same name look like one client to main.py, which
+    # then interleaves their actions. The pid keeps them apart.
+    import os
+    import socket
+    m = Marty('127.0.0.1', state_port=1, control_port=1, camera_port=1, command_port=1)
+    s = Marty('127.0.0.1', role='station', state_port=1, control_port=1, camera_port=1, command_port=1)
+    try:
+        assert m.client_name == f"env@{socket.gethostname()}:{os.getpid()}"
+        assert s.client_name == f"station@{socket.gethostname()}:{os.getpid()}"
+    finally:
+        m.close()
+        s.close()

@@ -10,6 +10,7 @@ MartyEnv runs on it; so does the station; so will a deployment runtime.
 import collections
 import io
 import math
+import os
 import socket
 import threading
 import time
@@ -58,10 +59,11 @@ def decode_jpeg(data):
 class Marty:
 
 
-    def __init__(self, host='marty.local', client_name=None, state_port=protocol.STATE_PORT,
+    def __init__(self, host='marty.local', client_name=None, role='env', state_port=protocol.STATE_PORT,
                  control_port=protocol.CONTROL_PORT, camera_port=protocol.CAMERA_PORT,
                  command_port=protocol.COMMAND_PORT):
-        self.client_name = client_name or f"env@{socket.gethostname()}"
+        # main.py tells clients apart by name only: the pid keeps two on one machine apart
+        self.client_name = client_name or f"{role}@{socket.gethostname()}:{os.getpid()}"
         self._command_addr = f"tcp://{host}:{command_port}"
         ctx = zmq.Context.instance()
         self._sub = ctx.socket(zmq.SUB)
