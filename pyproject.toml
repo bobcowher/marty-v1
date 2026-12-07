@@ -1,0 +1,15 @@
+# Installs only the marty_gym package (the env and what clients share with main.py),
+# so a client can `pip install git+https://github.com/bobcowher/marty-v1@<hash>`
+# without pulling in the robot's serial/pygame dependencies.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "marty-gym"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["gymnasium>=1.0", "pyzmq", "numpy", "Pillow"]
+
+[tool.setuptools]
+packages = ["marty_gym"]
