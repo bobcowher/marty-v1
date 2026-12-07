@@ -236,7 +236,7 @@ const padButtons = {};
   btn('Back', rect(124, 56, 22, 9), 'BACK');
   btn('Start', rect(154, 56, 22, 9), 'START');
   el('text', { x: 135, y: 72, class: 'axis' }, g).textContent = 'HOME';
-  el('text', { x: 165, y: 72, class: 'axis' }, g).textContent = 'CAL';
+  el('text', { x: 165, y: 72, class: 'axis' }, g).textContent = 'DEMO';
   btn('Y', el('circle', { cx: 240, cy: 58, r: 8 }), 'Y');
   btn('B', el('circle', { cx: 256, cy: 74, r: 8 }), 'B');
   btn('A', el('circle', { cx: 240, cy: 90, r: 8 }), 'A');
@@ -287,8 +287,11 @@ function renderPad() {
     box.classList.toggle('on', v !== 0);
   });
 
-  $('pad-dot').className = 'dot' + (live ? ' live' : p && p.connected ? ' wait' : '');
-  $('pad-name').textContent = p && p.connected ? (p.name || 'PAD').toUpperCase() : 'NO PAD';
+  // Header: the robot's own pad (it overrides everything); the panel above shows the station's
+  const r = S ? S.robot_pad : null;
+  const rLive = r && r.connected && r.ready;
+  $('pad-dot').className = 'dot' + (rLive ? ' live' : r && r.connected ? ' wait' : '');
+  $('pad-name').textContent = r && r.connected ? 'ROBOT ' + (r.name || 'PAD').toUpperCase() : 'NO ROBOT PAD';
 }
 ACTIONS.forEach(name => {
   const d = document.createElement('div');
@@ -537,7 +540,7 @@ async function btAction(action, mac, name) {
 $('bt-scan').onclick = async () => { btResult = null; await fetch('/api/bt/scan', { method: 'POST' }); refreshBt(); };
 setInterval(() => {
   // Show pairing when there's no pad, unless it was closed by hand
-  if (S && !lost() && !S.pad.connected && !btOpen && !btClosedByHand) setBt(true);
+  if (S && !lost() && S.robot_pad && !S.robot_pad.connected && !btOpen && !btClosedByHand) setBt(true);
 }, 1000);
 $('home-gripper').onclick = () => command('/api/home_gripper');
 
@@ -605,7 +608,7 @@ tick(); setInterval(tick, 1000);
     () => 'MARTY v1 // ARM CONTROL',
     () => 'LINK TO MAIN.PY ........ ' + (S ? 'OK' : 'WAITING'),
     () => 'ENCODERS ................ ' + (S ? `${S.encoders_ok.filter(Boolean).length}/5` : '—'),
-    () => 'GAMEPAD ................. ' + (S && S.pad.connected ? (S.pad.name || 'OK').toUpperCase() : 'NONE'),
+    () => 'GAMEPAD ................. ' + (S && S.robot_pad && S.robot_pad.connected ? (S.robot_pad.name || 'OK').toUpperCase() : 'NONE'),
     () => 'GRIPPER ................. ' + (S && S.gripper ? 'OK' : 'NONE'),
     () => '> SYSTEMS ONLINE',
   ];

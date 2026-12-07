@@ -69,7 +69,7 @@ def test_two_consumers_both_get_new_frames():
         assert m.wait_frame(a, 2.0) is not a      # the viewer moves on...
         obs = m.observe()                          # ...and the recorder still gets a frame
         assert obs.frame.shape == (360, 640, 3)
-        assert m.latest_frame() is not None and m.frame_rate() > 0
+        assert m.latest_frame() is not None and m.frame_rate() > 0 and m.frame_age_s() < 1
     finally:
         m.close(); robot.close()
 

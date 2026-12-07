@@ -131,6 +131,11 @@ class Marty:
             self._frames.wait_for(lambda: self._frame is not None and self._frame is not after, timeout_s)
             return self._frame if self._frame is not after else None
 
+    def frame_age_s(self):
+        """Seconds since the newest frame arrived; inf before the first."""
+        with self._frames:
+            return time.monotonic() - self._arrivals[-1] if self._arrivals else math.inf
+
     def frame_rate(self):
         with self._frames:
             a = list(self._arrivals)

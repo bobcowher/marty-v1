@@ -3,7 +3,6 @@ import time
 
 import pytest
 
-from dashboard.app import create_app
 from core.bluetooth import Bluetooth
 
 MAC = 'AA:BB:CC:DD:EE:FF'
@@ -70,36 +69,3 @@ def test_bad_mac_is_rejected_before_subprocess(bad):
         with pytest.raises(ValueError):
             method(bad)
     assert run.calls == []
-
-
-def test_bad_mac_endpoint_is_400():
-    run = FakeRun()
-    client = create_app('tcp://127.0.0.1:1', 'tcp://127.0.0.1:1', bluetooth=Bluetooth(run=run)).test_client()
-    assert client.post('/api/bt/pair/not-a-mac').status_code == 400
-    assert client.post('/api/bt/forget/AA:BB').status_code == 400
-    assert run.calls == []
-
-
-def test_endpoints_forward():
-    run = FakeRun(DEVICES)
-    client = create_app('tcp://127.0.0.1:1', 'tcp://127.0.0.1:1', bluetooth=Bluetooth(run=run)).test_client()
-    r = client.post(f'/api/bt/pair/{MAC}')
-    assert r.status_code == 200 and len(r.get_json()['steps']) == 3
-    assert client.post(f'/api/bt/connect/{MAC}').get_json()['steps'][0]['step'] == 'connect'
-    assert client.post(f'/api/bt/forget/{MAC}').get_json()['steps'][0]['step'] == 'remove'
-    body = client.get('/api/bt/devices').get_json()
-    assert body['scanning'] is False and body['devices'][0]['mac'] == MAC
-
-
-def test_scan_endpoint_starts_scan_once():
-    run = FakeRun()
-    slow = lambda argv, **kw: (time.sleep(0.3), run(argv, **kw))[1]
-    bt = Bluetooth(run=slow)
-    client = create_app('tcp://127.0.0.1:1', 'tcp://127.0.0.1:1', bluetooth=bt).test_client()
-    assert client.post('/api/bt/scan').status_code == 200
-    assert client.post('/api/bt/scan').status_code == 200
-    assert bt.scanning
-    time.sleep(0.5)
-    assert not bt.scanning
-    scans = [c for c in run.calls if 'scan' in c]
-    assert scans == [['bluetoothctl', '--timeout', '15', 'scan', 'on']]

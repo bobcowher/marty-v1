@@ -1,0 +1,175 @@
+"""The station's web app: the HUD page and its API, served where demos are collected.
+
+Everything about marty comes through one marty_client.Marty (shared with the station's
+control loop and recorder), so the camera crosses Wi-Fi once and the browser's video is
+local. Open http://localhost:8080 on the station machine.
+"""
+import json
+import threading
+import time
+
+from flask import Flask, Response, abort, jsonify, request
+
+from core.bluetooth import checked
+
+HOME_GRIPPER_TIMEOUT_S = 30   # gripper homing blocks main.py for seconds
+COMMAND_TIMEOUT_S = 1.0
+KEEPALIVE_S = 1.0             # stream comment when no state arrives, so a closed tab is noticed
+VIDEO_IDLE_S = 5.0            # end a /video response after this long without frames (the page retries)
+STREAM_MIN_GAP_S = 0.04       # main.py publishes at 50 Hz; the page needs at most 25
+BT_JOB_TIMEOUT_S = 75         # pair runs three bluetoothctl steps of up to 20 s each
+BT_POLL_S = 0.25
+NO_PAD = {'connected': False, 'name': None}
+PAGE_SESSION_COMMANDS = ('start', 'done', 'keep', 'discard', 'fumble')  # 'held' is the recorder's
+NOT_RESPONDING = 'main.py not responding'
+
+
+def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0):
+    """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
+    video_min_gap_s caps /video (0 = every frame; worth 0.1 when the station runs on marty)."""
+    app = Flask(__name__, static_folder='static', static_url_path='/static')
+    req_lock = threading.Lock()
+
+    def for_page(state):
+        """main.py's state with the station's pad in 'pad' and the robot's in 'robot_pad'."""
+        return {**state, 'robot_pad': state.get('pad'), 'pad': pad_info() or NO_PAD}
+
+    def send(cmd, timeout_s=COMMAND_TIMEOUT_S):
+        # One command at a time; a second one (e.g. calibrate during gripper homing) is
+        # refused rather than queued to run later
+        if not req_lock.acquire(blocking=False):
+            return jsonify({'ok': False, 'error': 'busy: another command is running'}), 409
+        try:
+            reply = marty.command(cmd, timeout_s)
+        finally:
+            req_lock.release()
+        return jsonify(reply), (504 if reply.get('error') == NOT_RESPONDING else 200)
+
+    @app.get('/')
+    def index():
+        return app.send_static_file('index.html')
+
+    @app.get('/api/state')
+    def get_state():
+        state, _ = marty.wait_state(0, 0)
+        if state is None:
+            return jsonify({'error': 'no state from main.py'}), 503
+        return jsonify({**for_page(state), 'age_s': round(marty.state_age_s(), 1)})
+
+    @app.get('/api/stream')
+    def stream():
+        """Server-sent events: main.py's state as it arrives, at most 25 Hz."""
+        def events():
+            seen, sent_at = 0, 0.0
+            while True:
+                wait = sent_at + STREAM_MIN_GAP_S - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)  # then send the newest, skipping the ones in between
+                state, seq = marty.wait_state(seen, KEEPALIVE_S)
+                if seq == seen or state is None:
+                    yield ': keep-alive\n\n'
+                    continue
+                seen, sent_at = seq, time.monotonic()
+                yield f"data: {json.dumps(for_page(state))}\n\n"
+        return Response(events(), mimetype='text/event-stream',
+                        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+    @app.post('/api/calibrate/<int:joint>')
+    def calibrate(joint):
+        return send({'cmd': 'calibrate', 'joint': joint})
+
+    @app.post('/api/home_gripper')
+    def home_gripper():
+        return send({'cmd': 'home_gripper'}, timeout_s=home_timeout_s)
+
+    @app.post('/api/task')
+    def set_task():
+        body = request.get_json(silent=True) or {}
+        return send({'cmd': 'set_task', 'task': str(body.get('task', ''))})
+
+    @app.post('/api/session/<command>')
+    def session_command(command):
+        if command not in PAGE_SESSION_COMMANDS:
+            abort(404)
+        return send({'cmd': 'session', 'command': command})
+
+    @app.post('/api/cancel')
+    def cancel():
+        return send({'cmd': 'cancel'})
+
+    # Bluetooth runs on marty (main.py's worker thread). pair/connect/forget start a job
+    # there, then this request waits for that job's result, so the page sees the same
+    # synchronous reply it always has.
+    def bt(action, mac=None, timeout_s=COMMAND_TIMEOUT_S):
+        return marty.command({'cmd': 'bt', 'action': action, 'mac': mac}, timeout_s)
+
+    @app.post('/api/bt/scan')
+    def bt_scan():
+        r = bt('scan')
+        return jsonify(r), (504 if r.get('error') == NOT_RESPONDING else 200)
+
+    @app.get('/api/bt/devices')
+    def bt_devices():
+        r = bt('devices')
+        if not r.get('ok'):
+            return jsonify(r), 504 if r.get('error') == NOT_RESPONDING else 200
+        return jsonify({'scanning': r['scanning'], 'devices': r['devices']})
+
+    def bt_job(action, mac):
+        try:
+            mac = checked(mac)
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        started = bt(action, mac)
+        if not started.get('ok'):
+            return jsonify(started), 504 if started.get('error') == NOT_RESPONDING else 409
+        job = started['job']
+        deadline = time.monotonic() + BT_JOB_TIMEOUT_S
+        while time.monotonic() < deadline:
+            time.sleep(BT_POLL_S)
+            last = bt('devices').get('last')
+            if last and last.get('job') == job:
+                return jsonify({'ok': last['ok'], 'steps': last['steps']})
+        return jsonify({'ok': False, 'error': f"no result from marty after {BT_JOB_TIMEOUT_S} s"}), 504
+
+    @app.post('/api/bt/pair/<mac>')
+    def bt_pair(mac):
+        return bt_job('pair', mac)
+
+    @app.post('/api/bt/connect/<mac>')
+    def bt_connect(mac):
+        return bt_job('connect', mac)
+
+    @app.post('/api/bt/forget/<mac>')
+    def bt_forget(mac):
+        return bt_job('forget', mac)
+
+    @app.get('/api/camera')
+    def camera_status():
+        frame, age = marty.latest_frame(), marty.frame_age_s()
+        return jsonify({'frames': frame is not None and age < 2, 'fps': round(marty.frame_rate(), 1),
+                        'width': frame.width if frame else None, 'height': frame.height if frame else None,
+                        'age_s': None if frame is None else round(age, 1)})
+
+    @app.get('/video')
+    def video():
+        """MJPEG for the page's <img>: the newest frame each time, so a slow browser skips frames."""
+        def parts():
+            seen = None
+            idle_since = time.monotonic()
+            sent_at = idle_since - video_min_gap_s
+            while time.monotonic() - idle_since < VIDEO_IDLE_S:
+                frame = marty.wait_frame(seen, KEEPALIVE_S)
+                if frame is None:
+                    continue
+                seen = frame
+                idle_since = now = time.monotonic()
+                if now - sent_at < video_min_gap_s:
+                    continue  # too soon after the last one: skip it
+                sent_at = now
+                yield (b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '
+                       + str(len(frame.jpeg)).encode() + b'\r\n\r\n' + frame.jpeg + b'\r\n')
+        return Response(parts(), mimetype='multipart/x-mixed-replace; boundary=frame',
+                        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+    return app
