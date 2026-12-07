@@ -55,3 +55,52 @@ def test_snapshot_pad_without_a_pad_says_not_connected():
     pad = SnapshotPad(Pad(State(connected=False)))
     pad.read()
     assert pad.info() == {'connected': False, 'name': None}
+
+
+class FlakyRobot:
+    """Ticks fail with TimeoutError (marty unreachable) while offline is True."""
+
+    def __init__(self):
+        self.offline = True
+        self.ticks = 0
+
+    def tick(self):
+        self.ticks += 1
+        if self.offline:
+            raise TimeoutError("no state from main.py")
+
+
+def run_until(loop, cond, timeout=2.0):
+    end = time.monotonic() + timeout
+    while not cond() and time.monotonic() < end:
+        time.sleep(0.01)
+
+
+def test_loop_waits_quietly_for_the_robot_then_says_when_it_arrives():
+    robot, lines = FlakyRobot(), []
+    loop = ControlLoop(robot, hz=100, robot='marty.local', log=lines.append)
+    loop.start()
+    run_until(loop, lambda: robot.ticks >= 10)
+    robot.offline = False
+    n = robot.ticks
+    run_until(loop, lambda: robot.ticks >= n + 5)
+    robot.offline = True
+    n = robot.ticks
+    run_until(loop, lambda: robot.ticks >= n + 5)
+    loop.stop()
+    assert lines == ["Waiting for marty.local (is marty.service running?)...",
+                     "Connected to marty.local",
+                     "Waiting for marty.local (is marty.service running?)..."]
+
+
+def test_snapshot_pad_says_once_when_there_is_no_pad_and_when_it_drops():
+    lines = []
+    pad = Pad(State(connected=False))
+    snap = SnapshotPad(pad, log=lines.append)
+    snap.read(); snap.read()
+    pad.state = State(ready=True)
+    snap.read(); snap.read()
+    pad.state = State(connected=False)
+    snap.read(); snap.read()
+    assert lines == ["No station pad yet: plug one in any time",
+                     "Station pad disconnected: plug one in any time"]

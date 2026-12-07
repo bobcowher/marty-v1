@@ -1,4 +1,5 @@
 """The station's control loop: the recorder ticks at the control rate on its own thread."""
+import sys
 import threading
 import time
 import traceback
@@ -6,17 +7,30 @@ import traceback
 from marty_gym.teleop import pad_info
 
 
+def say(message):
+    """One write per line, so status lines from different threads never share a line."""
+    sys.stdout.write(message + '\n')
+    sys.stdout.flush()
+
+
 class SnapshotPad:
     """A pygame-controllers Pad that remembers the last state read, so the web page can
     show the station pad without a second reader. Everything else passes through."""
 
-    def __init__(self, pad):
+    def __init__(self, pad, log=say):
         self._pad = pad
         self._last = None
+        self._log = log
 
     def read(self):
-        self._last = self._pad.read()
-        return self._last
+        state = self._pad.read()
+        if not state.connected:  # the pad library itself says when one connects
+            if self._last is None:
+                self._log("No station pad yet: plug one in any time")
+            elif self._last.connected:
+                self._log("Station pad disconnected: plug one in any time")
+        self._last = state
+        return state
 
     def info(self):
         """pad_info() of the last read, or None before the first."""
@@ -28,14 +42,19 @@ class SnapshotPad:
 
 class ControlLoop:
     """Calls recorder.tick() at hz on a thread. A tick that raises is printed and the loop
-    carries on: one bad observation mustn't leave the station unable to drive."""
+    carries on: one bad observation mustn't leave the station unable to drive. A TimeoutError
+    means marty isn't answering: that's a one-line status, not a traceback, and the loop keeps
+    polling until it answers."""
 
-    def __init__(self, recorder, hz=20):
+    def __init__(self, recorder, hz=20, robot='marty', log=say):
         self.recorder = recorder
         self.period = 1.0 / hz
+        self.robot = robot
+        self._log = log
         self._stop = threading.Event()
         self._thread = None
         self._last_error = None
+        self._online = None  # unknown until the first tick
 
     def start(self):
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -47,6 +66,13 @@ class ControlLoop:
             try:
                 self.recorder.tick()
                 self._last_error = None
+                if self._online is not True:
+                    self._log(f"Connected to {self.robot}")
+                    self._online = True
+            except TimeoutError:  # observe() waited 1 s with no state from main.py
+                if self._online is not False:
+                    self._log(f"Waiting for {self.robot} (is marty.service running?)...")
+                    self._online = False
             except Exception as e:  # e.g. marty unreachable: observe() already waited 1 s
                 if repr(e) != self._last_error:  # say each new problem once, not 20 times a second
                     traceback.print_exc()

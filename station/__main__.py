@@ -14,7 +14,7 @@ from station.recorder import DemoRecorder, git_commit
 CONTROL_HZ = 20
 
 
-def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0.0):
+def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0.0, robot='marty'):
     """(Flask app, ControlLoop) on one Marty connection. The loop isn't started."""
     from marty_gym.env import MartyEnv
     import marty_v1_data
@@ -23,7 +23,7 @@ def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0
     recorder = DemoRecorder(env, pad, root=root, no_gripper=no_gripper,
                             data_commit=git_commit(os.path.dirname(marty_v1_data.__file__)))
     app = create_app(marty, pad_info=pad.info, video_min_gap_s=video_min_gap_s)
-    return app, ControlLoop(recorder, hz=CONTROL_HZ)
+    return app, ControlLoop(recorder, hz=CONTROL_HZ, robot=robot)
 
 
 def main():
@@ -37,13 +37,15 @@ def main():
     args = parser.parse_args()
 
     os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')  # the pad needs no window
+    os.environ.setdefault('SDL_NO_SIGNAL_HANDLERS', '1')  # else SDL eats Ctrl+C and SIGTERM
     from pygame_controllers import Pad
     from marty_client import Marty
 
     marty = Marty(args.robot, client_name=f"station@{socket.gethostname()}")
     pad = Pad(wait=False)
     app, loop = make_station(marty, pad, root=args.root, no_gripper=args.no_gripper,
-                             video_min_gap_s=1.0 / args.video_fps if args.video_fps else 0.0)
+                             video_min_gap_s=1.0 / args.video_fps if args.video_fps else 0.0,
+                             robot=args.robot)
     loop.start()
     print(f"Station for {args.robot}: http://localhost:{args.port}")
     try:
