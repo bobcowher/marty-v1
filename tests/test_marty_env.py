@@ -182,3 +182,24 @@ def test_sim_backend_says_why():
 def test_unknown_backend():
     with pytest.raises(ValueError):
         make_env('quantum')
+
+
+def test_actions_sent_while_main_py_is_down_are_not_delivered_later():
+    from marty_gym.live import LiveBackend
+    probe = zmq.Context.instance().socket(zmq.PULL)
+    port = probe.bind_to_random_port('tcp://127.0.0.1')
+    probe.close(0)  # a port nobody is listening on, for now
+    time.sleep(0.1)
+    backend = LiveBackend(host='127.0.0.1', client_name=NAME, state_port=port, control_port=port,
+                          camera_port=port)
+    try:
+        for _ in range(5):
+            backend.send(np.array([0.5, 0, 0, 0, 0, 0]))
+        time.sleep(0.1)
+        pull = zmq.Context.instance().socket(zmq.PULL)
+        pull.bind(f'tcp://127.0.0.1:{port}')
+        time.sleep(0.6)  # long enough for zmq to reconnect and flush any backlog
+        assert not pull.poll(200)
+        pull.close(0)
+    finally:
+        backend.close()

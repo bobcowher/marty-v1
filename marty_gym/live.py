@@ -63,6 +63,9 @@ class LiveBackend:
         self._push = ctx.socket(zmq.PUSH)
         self._push.setsockopt(zmq.LINGER, 0)
         self._push.setsockopt(zmq.SNDHWM, 10)
+        # Queue nothing while main.py is unreachable: a backlog of stale actions
+        # delivered on reconnect would move the arm on commands nobody is giving now
+        self._push.setsockopt(zmq.IMMEDIATE, 1)
         self._push.connect(f"tcp://{host}:{control_port}")
         self._camera = CameraClient(f"tcp://{host}:{camera_port}")
         self._seq = 0
