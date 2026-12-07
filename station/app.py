@@ -24,8 +24,10 @@ PAGE_SESSION_COMMANDS = ('start', 'done', 'keep', 'discard', 'fumble')  # 'held'
 NOT_RESPONDING = 'main.py not responding'
 
 
-def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0):
+def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0,
+               stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []}):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
+    stats(): the dataset summary (marty_v1_data.stats.summarize of the recording root).
     video_min_gap_s caps /video (0 = every frame; worth 0.1 when the station runs on marty)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
@@ -55,6 +57,13 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         if state is None:
             return jsonify({'error': 'no state from main.py'}), 503
         return jsonify({**for_page(state), 'age_s': round(marty.state_age_s(), 1)})
+
+    @app.get('/api/stats')
+    def get_stats():
+        """The dataset summary, plus 'current': the folder the typed task records into."""
+        from marty_v1_data.dataset import task_slug
+        task = request.args.get('task', '').strip()
+        return jsonify({**stats(), 'current': task_slug(task) if task else None})
 
     @app.get('/api/stream')
     def stream():

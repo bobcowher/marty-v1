@@ -421,10 +421,13 @@ $('cancel').onclick = () => command('/api/cancel');
 // The page only steers: main.py holds the session, the recorder on the client machine
 // records through the env and reports its counts back in its hello status.
 let tab = 'hud';
+let statsKept;  // the recorder's kept count when the stats were last fetched
+let statsSeq = 0;
 function showTab(name) {
   tab = name;
   $('tab-hud').classList.toggle('active', name === 'hud');
   $('tab-record').classList.toggle('active', name === 'record');
+  if (name === 'record') refreshStats();
   $('arm-panel').hidden = name !== 'hud';
   $('controller-panel').hidden = name !== 'hud';
   $('record-panel').hidden = name !== 'record';
@@ -446,6 +449,7 @@ function renderRecord() {
   $('rec-episode').textContent = sess ? sess.episode : '—';
   $('rec-step').textContent = st.step ?? '—';
   $('rec-kept').textContent = st.kept ?? '—';
+  if (st.kept !== undefined && st.kept !== statsKept) { statsKept = st.kept; refreshStats(); }
   const stops = S && S.control ? S.control.link_stops : null;
   $('rec-link').textContent = stops === null ? '—' : (st.link_drops ? `${st.link_drops} DROPS` : 'OK');
   $('rec-link').className = st.link_drops ? 'bad' : '';
@@ -457,9 +461,40 @@ function renderRecord() {
     $(id).disabled = busy || !sess || !phases.includes(phase) || (id === 'rec-start' && (!rec || !sess.task));
   }
   $('rec-start').title = !rec ? 'no recorder connected' : (sess && !sess.task ? 'type a task first' : '');
-  $('rec-hint').textContent = !S ? '' : !rec ? 'No recorder connected: run ./build.sh in marty-v1-data on your machine'
+  $('rec-hint').textContent = !S ? '' : !rec ? 'No recorder connected: is ./station.sh running?'
     : (sess && !sess.task ? 'Type a task, then press Enter' : '');
 }
+// The dataset on this machine, per task. Fetched when the tab opens, the task changes or a
+// demo is kept: the files only change then, so nothing polls.
+const fmtMin = s => (s / 60).toFixed(1);
+async function refreshStats() {
+  const task = $('task').value;  // mirrors the session's task unless being typed
+  const seq = ++statsSeq;
+  let body;
+  try { body = await (await fetch('/api/stats?task=' + encodeURIComponent(task))).json(); } catch (e) { return; }
+  if (seq !== statsSeq) return;  // a newer request was sent while this one was in flight
+  const t = body.total;
+  $('stats-total').textContent = `${t.demos} DEMOS · ${t.today} TODAY · ${fmtMin(t.seconds)} MIN`;
+  const rows = body.tasks.map(k => {
+    const tr = document.createElement('tr');
+    if (k.task === body.current) tr.className = 'current';
+    const cells = [k.description, k.demos, k.today, fmtMin(k.seconds), `${k.mean_seconds.toFixed(0)}s`,
+                   `${Math.round(100 * k.idle_frac)}%`, k.fumbled,
+                   k.today ? k.last.slice(11, 16) : k.last.slice(5, 10)];  // today: the time; else the date
+    cells.forEach((v, i) => {
+      const td = document.createElement('td');
+      td.textContent = v;
+      if (i === cells.length - 1) td.className = 'last';
+      tr.appendChild(td);
+    });
+    tr.title = k.task;
+    return tr;
+  });
+  $('stats-table').tBodies[0].replaceChildren(...rows);
+  $('stats-table').hidden = !rows.length;
+  $('stats-empty').hidden = rows.length > 0;
+}
+
 async function sendTask() {
   const task = $('task');
   if (task.disabled || !S || !S.session || task.value.trim() === S.session.task) return;
@@ -471,6 +506,7 @@ async function sendTask() {
     if (!body.ok) lastError = body.error;
   } catch (e) { lastError = 'dashboard not reachable'; }
   render();
+  refreshStats();
 }
 $('task').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('task').blur(); } });
 $('task').addEventListener('blur', sendTask);

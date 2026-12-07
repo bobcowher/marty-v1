@@ -68,6 +68,14 @@
         <button id="rec-start">START</button><button id="rec-done">DONE</button>
         <button id="rec-keep">KEEP</button><button id="rec-discard">DISCARD</button>
       </div>
+      <div class="stats">
+        <div class="label-inline">DATASET <span id="stats-total" class="stats-total"></span></div>
+        <table id="stats-table">
+          <thead><tr><th>TASK</th><th>DEMOS</th><th>TODAY</th><th>MIN</th><th>AVG</th><th>IDLE</th><th>FUMBLED</th><th>LAST</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div id="stats-empty" class="dim">No demos yet.</div>
+      </div>
       <div class="pad-help">
         <div class="label-inline">CLIENT PAD</div>
         <dl>
