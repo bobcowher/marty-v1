@@ -1,0 +1,100 @@
+import threading
+import time
+
+import numpy as np
+import zmq
+
+from marty_client import Marty
+from marty_gym.env import MartyEnv
+from test_marty_env import NAME, FakeRobot
+
+
+def connect(robot, command_port=1):
+    return Marty('127.0.0.1', client_name=NAME, state_port=robot.state_port, control_port=robot.control_port,
+                 camera_port=robot.camera_port, command_port=command_port)
+
+
+class Rep:
+    """main.py's command port: answers each command with {'ok': True, 'echo': cmd}."""
+
+    def __init__(self, delay_s=0.0):
+        self.sock = zmq.Context.instance().socket(zmq.REP)
+        self.port = self.sock.bind_to_random_port('tcp://127.0.0.1')
+        self.delay_s = delay_s
+        self.stop = threading.Event()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while not self.stop.is_set():
+            if self.sock.poll(50):
+                cmd = self.sock.recv_json()
+                time.sleep(self.delay_s)
+                self.sock.send_json({'ok': True, 'echo': cmd})
+
+    def close(self):
+        self.stop.set()
+        time.sleep(0.1)
+        self.sock.close(0)
+
+
+def test_command_round_trip():
+    robot, rep = FakeRobot(), Rep()
+    m = connect(robot, rep.port)
+    try:
+        assert m.command({'cmd': 'cancel'}) == {'ok': True, 'echo': {'cmd': 'cancel'}}
+    finally:
+        m.close(); rep.close(); robot.close()
+
+
+def test_command_times_out_then_next_command_works():
+    robot, rep = FakeRobot(), Rep(delay_s=0.5)
+    m = connect(robot, rep.port)
+    try:
+        r = m.command({'cmd': 'slow'}, timeout_s=0.1)
+        assert r == {'ok': False, 'error': 'main.py not responding'}
+        rep.delay_s = 0.0
+        time.sleep(0.6)
+        assert m.command({'cmd': 'cancel'})['ok']
+    finally:
+        m.close(); rep.close(); robot.close()
+
+
+def test_two_consumers_both_get_new_frames():
+    robot = FakeRobot()
+    m = connect(robot)
+    try:
+        a = m.wait_frame(None, 2.0)
+        b = m.wait_frame(None, 2.0)
+        assert a is not None and b is not None
+        assert m.wait_frame(a, 2.0) is not a      # the viewer moves on...
+        obs = m.observe()                          # ...and the recorder still gets a frame
+        assert obs.frame.shape == (360, 640, 3)
+        assert m.latest_frame() is not None and m.frame_rate() > 0
+    finally:
+        m.close(); robot.close()
+
+
+def test_wait_state_returns_newer_state():
+    robot = FakeRobot()
+    m = connect(robot)
+    try:
+        state, seq = m.wait_state(0, 2.0)
+        assert state is not None and seq > 0
+        state2, seq2 = m.wait_state(seq, 2.0)
+        assert seq2 > seq
+        assert m.state_seq >= seq2
+    finally:
+        m.close(); robot.close()
+
+
+def test_act_sends_without_waiting():
+    robot = FakeRobot()
+    env = MartyEnv(connect(robot))
+    try:
+        start = time.monotonic()
+        env.act([0.5, 0, 0, 0, 0, 0])
+        assert time.monotonic() - start < 0.02
+        time.sleep(0.1)
+        assert robot.kinds('action')[-1]['action'][0] == 0.5
+    finally:
+        env.close(); robot.close()

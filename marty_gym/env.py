@@ -60,12 +60,16 @@ class MartyEnv(gym.Env):
         self._prev = None
         return self.observe()
 
-    def step(self, action):
-        start = time.monotonic()
+    def act(self, action):
+        """Send one action now, without waiting out the control period (teleop between demos)."""
         action = np.asarray(action, dtype=np.float32)
         if action.shape != (6,) or not np.all(np.isfinite(action)):
             raise ValueError(f"action must be 6 finite numbers, got {action!r}")
         self.backend.send(np.clip(action, -1.0, 1.0))
+
+    def step(self, action):
+        start = time.monotonic()
+        self.act(action)
         wait = start + 1.0 / self.control_hz - time.monotonic()
         if wait > 0:
             time.sleep(wait)
