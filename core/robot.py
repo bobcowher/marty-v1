@@ -23,7 +23,9 @@ ANGLE_SIGN = [1, -1, 1, 1, 1]
 # Elbow: positive action moves the forearm up/back (2026-10-27), which lowers the
 # angle under the old -1 sign and raises it under the new +1, so +1 (2026-11-30).
 # Tilt: +1, confirmed by tools/go_home (2026-11-30).
-ACTION_SIGN = [1, -1, 1, 1, 1]
+# Base: -1. A positive action turns it right, which lowers the angle (left is positive).
+# With +1, homing ran it left past 137 deg and the limit blocked the way back (2026-12-06).
+ACTION_SIGN = [-1, -1, 1, 1, 1]
 
 # Fixed range per joint in degrees from its zero: (min_limit, max_limit, home).
 # Calibration only sets each joint's zero; limits and home come from here.
