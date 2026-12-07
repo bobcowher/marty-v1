@@ -1,0 +1,122 @@
+"""MartyEnv: the same env for recording demos and for running a policy.
+
+Streaming, not lockstep: the arm runs in real time on marty. step(action) sends the
+action, waits out the control period, and returns the newest state and frame. A policy
+server and a demo recorder see observations with the same staleness and their actions
+land with the same latency, because both cross the same network.
+
+    env = make_env('live', host='marty.local')
+    obs, info = env.reset()            # homes the arm (v1: always)
+    obs, _, _, _, info = env.step(a)   # a: [base, shoulder, elbow, tilt, spinner, gripper]
+
+Reward is always 0 and episodes never end on their own: the live arm knows nothing about
+tasks. The caller (recorder session, policy loop) decides when an episode is over.
+"""
+import time
+
+import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
+
+from marty_gym.live import LiveBackend
+from marty_gym.sim import SimBackend
+
+LINK_STALE_S = 0.25  # newest state older than this means the link is not ok
+HELLO_EVERY_S = 0.1  # while waiting on homing, so main.py knows this client is alive
+
+
+class MartyEnv(gym.Env):
+
+    metadata = {'render_modes': []}
+
+    def __init__(self, backend, control_hz=20, home_timeout_s=60):
+        super().__init__()
+        self.backend = backend
+        self.control_hz = control_hz
+        self.home_timeout_s = home_timeout_s
+        self.action_space = spaces.Box(-1.0, 1.0, (6,), np.float32)
+        self.observation_space = spaces.Dict({
+            'camera_scene': spaces.Box(0, 255, (360, 640, 3), np.uint8),
+            'joint_pos': spaces.Box(-np.inf, np.inf, (6,), np.float32),
+            'joint_vel': spaces.Box(-np.inf, np.inf, (6,), np.float32),
+        })
+        self._prev = None        # (joint_pos, state_t) of the last observation
+        self._link_stops = None
+
+    @property
+    def client_name(self):
+        return self.backend.client_name
+
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed)
+        before = self.backend.homes_completed()
+        self.backend.request_home()
+        deadline = time.monotonic() + self.home_timeout_s
+        while self.backend.homes_completed() <= before:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"marty didn't finish homing within {self.home_timeout_s} s")
+            self.backend.hello()
+            time.sleep(HELLO_EVERY_S)
+        self._prev = None
+        return self.observe()
+
+    def step(self, action):
+        start = time.monotonic()
+        action = np.asarray(action, dtype=np.float32)
+        if action.shape != (6,) or not np.all(np.isfinite(action)):
+            raise ValueError(f"action must be 6 finite numbers, got {action!r}")
+        self.backend.send(np.clip(action, -1.0, 1.0))
+        wait = start + 1.0 / self.control_hz - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        obs, info = self.observe()
+        return obs, 0.0, False, False, info
+
+    def observe(self):
+        """The current observation and info, without sending an action."""
+        o = self.backend.observe()
+        if self._prev is None or o.state_t <= self._prev[1]:
+            vel = np.zeros(6, dtype=np.float32)
+        else:
+            vel = ((o.joint_pos - self._prev[0]) / (o.state_t - self._prev[1])).astype(np.float32)
+        self._prev = (o.joint_pos, o.state_t)
+
+        control = o.state.get('control') or {}
+        stops = control.get('link_stops', 0)
+        link_ok = (control.get('client') == self.client_name
+                   and self.backend.state_age_s() <= LINK_STALE_S
+                   and (self._link_stops is None or stops == self._link_stops))
+        self._link_stops = stops
+
+        applied = o.state.get('action') if o.state.get('action_source') == 'client' else None
+        obs = {'camera_scene': o.frame, 'joint_pos': o.joint_pos, 'joint_vel': vel}
+        info = {
+            'state_t': o.state_t, 'frame_t': o.frame_t, 'client_t': o.recv_t,
+            'frame_age_ms': (o.state_t - o.frame_t) * 1000, 'obs_age_ms': o.age_ms,
+            'action_source': o.state.get('action_source'),
+            'applied_action': None if applied is None else np.array(applied, dtype=np.float32),
+            'session': o.state.get('session'), 'control': control, 'link_ok': bool(link_ok),
+            'jpeg': o.jpeg, 'state': o.state,
+        }
+        return obs, info
+
+    def hello(self, status=None):
+        self.backend.hello(status)
+
+    def send_session(self, command):
+        self.backend.send_session(command)
+
+    def request_home(self):
+        self.backend.request_home()
+
+    def close(self):
+        self.backend.close()
+
+
+def make_env(backend='live', control_hz=20, home_timeout_s=60, **kwargs):
+    """'live' takes LiveBackend's arguments (host, client_name, ports); 'sim' takes model."""
+    if backend == 'live':
+        return MartyEnv(LiveBackend(**kwargs), control_hz, home_timeout_s)
+    if backend == 'sim':
+        return MartyEnv(SimBackend(**kwargs), control_hz, home_timeout_s)
+    raise ValueError(f"unknown backend {backend!r}: 'live' or 'sim'")
