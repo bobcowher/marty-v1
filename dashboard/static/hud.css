@@ -174,3 +174,23 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 }
 
 #camera-panel .label, #camera-panel .cam-clock { z-index: 2; background: #05090dcc; padding: 2px 6px; }
+
+/* Tabs and the RECORD panel */
+.tabs { display: flex; gap: 4px; }
+.tab { border-color: var(--line); color: var(--dim); }
+.tab.active { border-color: var(--cyan); color: var(--white); box-shadow: var(--glow); }
+#record-panel { flex: 1; display: flex; flex-direction: column; gap: 12px; padding-top: 26px; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 10px; letter-spacing: .15em; color: var(--dim); }
+.field input { font: inherit; font-size: 14px; color: var(--white); background: var(--bg); border: 1px solid var(--line); padding: 6px 8px; }
+.field input:focus { outline: none; border-color: var(--cyan); box-shadow: var(--glow); }
+.field input:disabled { color: var(--dim); }
+.readout { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; letter-spacing: .1em; }
+.readout dt { color: var(--dim); font-size: 10px; align-self: center; }
+.readout dd { margin: 0; color: var(--white); font-variant-numeric: tabular-nums; }
+#rec-phase.recording { color: var(--red); text-shadow: 0 0 6px var(--red); }
+#rec-phase.done_hold, #rec-phase.review { color: var(--amber); text-shadow: 0 0 6px var(--amber); }
+#rec-link.bad { color: var(--red); }
+.rec-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rec-buttons button { padding: 10px; font-size: 13px; }
+#rec-hint { color: var(--amber); min-height: 1em; }
+.mode b.recording { color: var(--red); text-shadow: 0 0 6px var(--red); }

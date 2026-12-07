@@ -12,13 +12,15 @@ import threading
 import time
 
 import zmq
-from flask import Flask, Response, jsonify
+from flask import Flask, Response, abort, jsonify, request
 
 from camera.client import PORT as CAMERA_PORT, decode
 
 HOME_GRIPPER_TIMEOUT_MS = 30000  # gripper homing blocks main.py for seconds
 KEEPALIVE_S = 1.0  # stream comment when no state arrives, so a closed tab is noticed
 VIDEO_IDLE_S = 5.0  # end a /video response after this long without frames (the page retries)
+STREAM_MIN_GAP_S = 0.04  # main.py publishes at 50 Hz; the page needs at most 25
+PAGE_SESSION_COMMANDS = ('start', 'done', 'keep', 'discard', 'fumble')  # 'held' is the recorder's
 
 
 def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558", req_timeout_ms=1000,
@@ -99,9 +101,10 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
 
     @app.get('/api/stream')
     def stream():
-        """Server-sent events: each state from main.py as it arrives (25 Hz)."""
+        """Server-sent events: main.py's state as it arrives, at most 25 Hz."""
         def events():
             seen = 0
+            sent_at = 0.0
             while True:
                 with arrived:
                     if latest['seq'] == seen:
@@ -109,9 +112,14 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
                     state, seen_now = latest['state'], latest['seq']
                 if seen_now == seen or state is None:
                     yield ': keep-alive\n\n'
-                else:
-                    seen = seen_now
-                    yield f"data: {json.dumps(state)}\n\n"
+                    continue
+                wait = sent_at + STREAM_MIN_GAP_S - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)  # then send the newest, skipping the ones in between
+                    with arrived:
+                        state, seen_now = latest['state'], latest['seq']
+                seen, sent_at = seen_now, time.monotonic()
+                yield f"data: {json.dumps(state)}\n\n"
         return Response(events(), mimetype='text/event-stream',
                         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
@@ -122,6 +130,17 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
     @app.post('/api/home_gripper')
     def home_gripper():
         return send({'cmd': 'home_gripper'}, timeout_ms=max(req_timeout_ms, home_timeout_ms))
+
+    @app.post('/api/task')
+    def set_task():
+        body = request.get_json(silent=True) or {}
+        return send({'cmd': 'set_task', 'task': str(body.get('task', ''))})
+
+    @app.post('/api/session/<command>')
+    def session_command(command):
+        if command not in PAGE_SESSION_COMMANDS:
+            abort(404)
+        return send({'cmd': 'session', 'command': command})
 
     @app.post('/api/cancel')
     def cancel():

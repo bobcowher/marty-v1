@@ -13,6 +13,7 @@
 
 <header class="panel">
   <div class="brand">MARTY <span class="dim">v1</span> <span class="sep">▸</span> <span id="link">CONNECTING</span></div>
+  <nav class="tabs"><button id="tab-hud" class="tab active">HUD</button><button id="tab-record" class="tab">RECORD</button></nav>
   <div class="mode">MODE <b id="mode">—</b></div>
   <div class="padstat"><span id="pad-dot" class="dot"></span> <span id="pad-name">NO PAD</span></div>
   <div class="rate"><span id="rate">0</span> Hz</div>
@@ -48,6 +49,26 @@
     <section id="arm-panel" class="panel">
       <div class="label">ARM // SIDE VIEW</div>
       <svg id="arm" viewBox="-215 -320 430 335" preserveAspectRatio="xMidYMid meet"></svg>
+    </section>
+
+    <section id="record-panel" class="panel" hidden>
+      <div class="label">RECORD // DEMOS</div>
+      <label class="field">TASK
+        <input id="task" type="text" maxlength="200" placeholder="describe the task, e.g. pick up the red cup" autocomplete="off">
+      </label>
+      <dl class="readout">
+        <dt>RECORDER</dt><dd><span id="rec-dot" class="dot"></span> <span id="rec-name">NONE</span></dd>
+        <dt>PHASE</dt><dd id="rec-phase">—</dd>
+        <dt>EPISODE</dt><dd><span id="rec-episode">—</span> <span class="dim">STEP</span> <span id="rec-step">—</span></dd>
+        <dt>KEPT</dt><dd id="rec-kept">—</dd>
+        <dt>LINK</dt><dd><span id="rec-link">—</span> <span class="dim">FUMBLE</span> <span id="rec-fumble">—</span></dd>
+      </dl>
+      <div id="rec-hint" class="small"></div>
+      <div class="rec-buttons">
+        <button id="rec-start">START</button><button id="rec-done">DONE</button>
+        <button id="rec-keep">KEEP</button><button id="rec-discard">DISCARD</button>
+      </div>
+      <div class="small">Client pad: START starts a demo · START again = done · B keep · X discard · BACK home and discard · D-pad fumble</div>
     </section>
 
     <section id="controller-panel" class="panel">

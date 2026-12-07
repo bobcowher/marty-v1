@@ -163,3 +163,49 @@ def test_camera_status_without_camera():
     client = create_app('tcp://127.0.0.1:1', 'tcp://127.0.0.1:1', camera_addr='tcp://127.0.0.1:1').test_client()
     r = client.get('/api/camera')
     assert r.status_code == 200 and r.get_json()['frames'] is False
+
+
+def test_task_is_forwarded(peer):
+    _, sub_addr, req_addr, received = peer
+    client = create_app(sub_addr, req_addr).test_client()
+    r = client.post('/api/task', json={'task': 'pick up the cup'})
+    assert r.status_code == 200 and r.get_json() == {'ok': True}
+    assert received == [{'cmd': 'set_task', 'task': 'pick up the cup'}]
+
+
+def test_session_commands_are_forwarded(peer):
+    _, sub_addr, req_addr, received = peer
+    client = create_app(sub_addr, req_addr).test_client()
+    for cmd in ('start', 'done', 'keep', 'discard', 'fumble'):
+        assert client.post(f'/api/session/{cmd}').status_code == 200
+    assert client.post('/api/session/explode').status_code == 404
+    assert client.post('/api/session/held').status_code == 404  # the recorder's, not the page's
+    assert received == [{'cmd': 'session', 'command': c} for c in ('start', 'done', 'keep', 'discard', 'fumble')]
+
+
+def test_stream_is_throttled_to_25hz(peer):
+    pub, sub_addr, req_addr, _ = peer
+    client = create_app(sub_addr, req_addr).test_client()
+    wait_for_state(client, pub, {'n': -1})
+    stop = threading.Event()
+
+    def flood():
+        n = 0
+        while not stop.is_set():
+            pub.send_json({'n': n})
+            n += 1
+            time.sleep(0.01)
+
+    t = threading.Thread(target=flood, daemon=True)
+    t.start()
+    r = client.get('/api/stream', buffered=False)
+    events, start = 0, time.monotonic()
+    for chunk in r.response:
+        if chunk.decode().startswith('data:'):
+            events += 1
+        if time.monotonic() - start > 1.0:
+            break
+    stop.set()
+    t.join()
+    r.close()
+    assert 10 <= events <= 30

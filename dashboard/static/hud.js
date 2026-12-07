@@ -1,4 +1,4 @@
-// Marty HUD. State streams in from /api/stream (main.py publishes at 25 Hz);
+// Marty HUD. State streams in from /api/stream (at most 25 Hz);
 // the arm, gauge needles and sticks ease toward it every animation frame.
 
 // ---- Tuning: change these to match the real arm ----------------------------
@@ -313,6 +313,7 @@ function renderStatus() {
   else if (!S || isLost) mode = '—';
   else if (S.calibrating !== null) mode = 'CALIBRATING';
   else if (S.homing) mode = 'HOMING';
+  else if (S.session && S.session.phase !== 'idle') mode = 'RECORDING';
   else if (S.action) mode = 'DRIVING';
   $('mode').textContent = mode;
   $('mode').className = homingGripper ? 'homing' : mode.toLowerCase();
@@ -358,6 +359,7 @@ function render() {
   renderPad();
   renderPrompt();
   renderGripper();
+  renderRecord();
 }
 
 // ---- Incoming state ------------------------------------------------------------------
@@ -411,6 +413,68 @@ async function command(url) {
   render();
 }
 $('cancel').onclick = () => command('/api/cancel');
+
+// ---- RECORD tab -----------------------------------------------------------------------------
+// The page only steers: main.py holds the session, the recorder on the client machine
+// records through the env and reports its counts back in its hello status.
+let tab = 'hud';
+function showTab(name) {
+  tab = name;
+  $('tab-hud').classList.toggle('active', name === 'hud');
+  $('tab-record').classList.toggle('active', name === 'record');
+  $('arm-panel').hidden = name !== 'hud';
+  $('controller-panel').hidden = name !== 'hud';
+  $('record-panel').hidden = name !== 'record';
+}
+$('tab-hud').onclick = () => showTab('hud');
+$('tab-record').onclick = () => showTab('record');
+
+const PHASE_BUTTONS = { 'rec-start': ['idle'], 'rec-done': ['recording'], 'rec-keep': ['review'],
+                        'rec-discard': ['recording', 'done_hold', 'review'] };
+function renderRecord() {
+  const sess = S && !lost() ? S.session : null;
+  const rec = S && S.clients && S.clients.length ? S.clients[0] : null;
+  const st = (rec && rec.status) || {};
+  const phase = sess ? sess.phase : null;
+  $('rec-dot').className = 'dot' + (rec ? ' live' : '');
+  $('rec-name').textContent = rec ? `${rec.name} · ${Math.round(rec.age_ms)} ms` : 'NONE';
+  $('rec-phase').textContent = phase ? phase.replace('_', ' ').toUpperCase() : '—';
+  $('rec-phase').className = phase || '';
+  $('rec-episode').textContent = sess ? sess.episode : '—';
+  $('rec-step').textContent = st.step ?? '—';
+  $('rec-kept').textContent = st.kept ?? '—';
+  const stops = S && S.control ? S.control.link_stops : null;
+  $('rec-link').textContent = stops === null ? '—' : (st.link_drops ? `${st.link_drops} DROPS` : 'OK');
+  $('rec-link').className = st.link_drops ? 'bad' : '';
+  $('rec-fumble').textContent = sess ? (sess.fumble ? 'ON' : 'off') : '—';
+  const task = $('task');
+  task.disabled = !sess || phase !== 'idle';
+  if (sess && document.activeElement !== task && task.value !== sess.task) task.value = sess.task;
+  for (const [id, phases] of Object.entries(PHASE_BUTTONS)) {
+    $(id).disabled = busy || !sess || !phases.includes(phase) || (id === 'rec-start' && (!rec || !sess.task));
+  }
+  $('rec-start').title = !rec ? 'no recorder connected' : (sess && !sess.task ? 'type a task first' : '');
+  $('rec-hint').textContent = !S ? '' : !rec ? 'No recorder connected: run ./build.sh in marty-v1-data on your machine'
+    : (sess && !sess.task ? 'Type a task, then press Enter' : '');
+}
+async function sendTask() {
+  const task = $('task');
+  if (task.disabled || !S || !S.session || task.value.trim() === S.session.task) return;
+  lastError = null;
+  try {
+    const r = await fetch('/api/task', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                         body: JSON.stringify({ task: task.value }) });
+    const body = await r.json();
+    if (!body.ok) lastError = body.error;
+  } catch (e) { lastError = 'dashboard not reachable'; }
+  render();
+}
+$('task').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('task').blur(); } });
+$('task').addEventListener('blur', sendTask);
+$('rec-start').onclick = () => command('/api/session/start');
+$('rec-done').onclick = () => command('/api/session/done');
+$('rec-keep').onclick = () => command('/api/session/keep');
+$('rec-discard').onclick = () => command('/api/session/discard');
 $('home-gripper').onclick = () => command('/api/home_gripper');
 
 // ---- Animation -----------------------------------------------------------------------------
