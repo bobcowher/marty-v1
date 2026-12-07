@@ -51,3 +51,36 @@ def test_publish_never_blocks_on_a_stuck_subscriber():
     run(fake_source(100), pub, sleep=lambda s: None, max_frames=100)
     assert time.monotonic() - start < 1.0
     stuck.close()
+
+
+def _camera_like_jpeg():
+    """A noisy 640x360 frame at near-max quality, like the C920's own JPEGs."""
+    import io
+    import numpy as np
+    from PIL import Image
+    rng = np.random.default_rng(0)
+    img = (rng.integers(0, 40, (360, 640, 3)) + np.linspace(0, 200, 640)[None, :, None]).astype(np.uint8)
+    b = io.BytesIO()
+    Image.fromarray(img).save(b, 'JPEG', quality=97)
+    return b.getvalue()
+
+
+def test_reencode_shrinks_the_frame_and_keeps_its_size():
+    import io
+    from PIL import Image
+    from camera.service import reencode_jpeg
+    original = _camera_like_jpeg()
+    smaller = reencode_jpeg(original)
+    assert len(smaller) < len(original) / 2
+    assert Image.open(io.BytesIO(smaller)).size == (640, 360)
+
+
+def test_reencode_passes_a_broken_frame_through():
+    from camera.service import reencode_jpeg
+    assert reencode_jpeg(b'\xff\xd8not a jpeg') == b'\xff\xd8not a jpeg'
+
+
+def test_run_reencodes_each_frame_when_asked():
+    rec = Recorder()
+    run(fake_source(2), rec, sleep=lambda s: None, max_frames=2, reencode=lambda j: j + b'!')
+    assert [f.jpeg for f in rec.frames] == [b'\xff\xd8jpeg0!', b'\xff\xd8jpeg1!']

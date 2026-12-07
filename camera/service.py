@@ -1,7 +1,10 @@
 """Marty's camera service: owns the camera, publishes every frame.
 
 Runs as its own systemd service (marty-camera). Each frame goes out on ZMQ PUB
-5559 as [JSON header, JPEG bytes]: the camera's own JPEG, never decoded here.
+5559 as [JSON header, JPEG bytes]: the camera's JPEG re-encoded at JPEG_QUALITY.
+The C920's own JPEGs are ~94 KiB at 640x360; at 30 fps that is 3.3 MB/s per
+subscriber, more than marty's 2.4 GHz Wi-Fi carries next to control traffic
+(2026-12-06). Quality 80 is ~31 KiB for ~4 ms of Pi CPU per frame.
 Consumers (a recorder, a policy, the dashboard) use camera/client.py.
 
     python -m camera.service
@@ -10,8 +13,11 @@ Settings are fixed for training: 640x480 @ 30 fps, autofocus off (FOCUS),
 frame rate held at 30 in dim light. Auto exposure and white balance stay on.
 """
 import glob
+import io
 import subprocess
 import time
+
+from PIL import Image
 
 import zmq
 
@@ -20,6 +26,17 @@ from camera.client import PORT, Frame, encode
 WIDTH, HEIGHT, FPS = 640, 360, 30  # 16:9 is the full sensor width; 4:3 modes crop the sides
 FOCUS = 0  # focus_absolute with autofocus off: 0 = far; set by eye for the arm's workspace
 RETRY_S = 2.0
+JPEG_QUALITY = 80
+
+
+def reencode_jpeg(jpeg, quality=JPEG_QUALITY):
+    """The frame as a smaller JPEG; a frame that won't decode goes out as it came."""
+    try:
+        out = io.BytesIO()
+        Image.open(io.BytesIO(jpeg)).convert('RGB').save(out, 'JPEG', quality=quality)
+        return out.getvalue()
+    except Exception:
+        return jpeg
 
 
 def find_device():
@@ -81,15 +98,18 @@ class CameraPublisher:
 
 
 def run(open_source, publisher, sleep=time.sleep, clock=time.monotonic, retry_s=RETRY_S,
-        max_frames=None, device=''):
+        max_frames=None, device='', reencode=None):
     """Publish frames forever; if the camera is missing or drops out, retry every retry_s.
 
-    max_frames stops after that many (for tests).
+    max_frames stops after that many (for tests). reencode(jpeg) -> jpeg, if given,
+    is applied to every frame before it goes out.
     """
     seq = 0
     while True:
         try:
             for jpeg, width, height in open_source():
+                if reencode is not None:
+                    jpeg = reencode(jpeg)
                 publisher.publish(Frame(seq=seq, t=clock(), width=width, height=height, jpeg=jpeg, device=device))
                 seq += 1
                 if max_frames is not None and seq >= max_frames:
@@ -103,4 +123,4 @@ def run(open_source, publisher, sleep=time.sleep, clock=time.monotonic, retry_s=
 if __name__ == "__main__":
     device = find_device()
     print(f"Camera service: {device} {WIDTH}x{HEIGHT} @ {FPS} fps on port {PORT}")
-    run(linuxpy_source(device), CameraPublisher(), device=device)
+    run(linuxpy_source(device), CameraPublisher(), device=device, reencode=reencode_jpeg)

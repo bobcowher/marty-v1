@@ -21,6 +21,7 @@ HOME_GRIPPER_TIMEOUT_MS = 30000  # gripper homing blocks main.py for seconds
 KEEPALIVE_S = 1.0  # stream comment when no state arrives, so a closed tab is noticed
 VIDEO_IDLE_S = 5.0  # end a /video response after this long without frames (the page retries)
 STREAM_MIN_GAP_S = 0.04  # main.py publishes at 50 Hz; the page needs at most 25
+VIDEO_MIN_GAP_S = 0.1  # 10 fps is plenty to watch by, and Wi-Fi is marty's bottleneck (2026-12-06)
 PAGE_SESSION_COMMANDS = ('start', 'done', 'keep', 'discard', 'fumble')  # 'held' is the recorder's
 
 
@@ -191,14 +192,18 @@ def create_app(sub_addr="tcp://localhost:5557", req_addr="tcp://localhost:5558",
         """MJPEG for the page's <img>: the newest frame each time, so a slow browser skips frames."""
         def parts():
             seen = camera['frame']  # compare objects, not seq: seq restarts with the service
-            idle_since = time.monotonic()
+            idle_since = sent_at = time.monotonic() - VIDEO_MIN_GAP_S
             while time.monotonic() - idle_since < VIDEO_IDLE_S:
                 with camera_arrived:
                     camera_arrived.wait(KEEPALIVE_S)
                     frame = camera['frame']
                 if frame is None or frame is seen:
                     continue
-                seen, idle_since = frame, time.monotonic()
+                seen = frame
+                idle_since = now = time.monotonic()
+                if now - sent_at < VIDEO_MIN_GAP_S:
+                    continue  # too soon after the last one: skip it
+                sent_at = now
                 yield (b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '
                        + str(len(frame.jpeg)).encode() + b'\r\n\r\n' + frame.jpeg + b'\r\n')
         return Response(parts(), mimetype='multipart/x-mixed-replace; boundary=frame',

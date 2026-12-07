@@ -209,3 +209,36 @@ def test_stream_is_throttled_to_25hz(peer):
     t.join()
     r.close()
     assert 10 <= events <= 30
+
+
+def test_video_is_capped_at_10_fps():
+    from camera.client import Frame
+    from camera.service import CameraPublisher
+    cam = CameraPublisher(port=0)
+    client = create_app('tcp://127.0.0.1:1', 'tcp://127.0.0.1:1', camera_addr=cam.addr).test_client()
+    stop = threading.Event()
+
+    def live_camera():  # 50 fps
+        seq = 0
+        while not stop.is_set():
+            cam.publish(Frame(seq=seq, t=seq / 50, width=640, height=360, jpeg=b'\xff\xd8%d\xff\xd9' % seq))
+            seq += 1
+            time.sleep(0.02)
+    threading.Thread(target=live_camera, daemon=True).start()
+    try:
+        deadline = time.monotonic() + 3
+        while not client.get('/api/camera').get_json()['frames']:
+            assert time.monotonic() < deadline, "camera frames never arrived"
+            time.sleep(0.05)
+        r = client.get('/video', buffered=False)
+        parts = iter(r.response)
+        next(parts)
+        start = time.monotonic()
+        n = 0
+        while time.monotonic() - start < 1.0:
+            next(parts)
+            n += 1
+        r.close()
+        assert 7 <= n <= 11, n
+    finally:
+        stop.set()
