@@ -76,7 +76,9 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
   - `dashboard_link.py` — ZMQ link to the dashboard: state out (5557), commands in (5558)
 - `voice/` — robot voice (runs on the desktop for now); `link.py` is the ZMQ bridge: `main.py` publishes prompts, `python -m voice.link` speaks them
 - `dashboard/` — Flask web page on port 8080 (`marty-dashboard.service`): pick a joint to calibrate, watch live angles
-- `server/` — `robot_server.py` / `robot_env.py`: ZMQ backend and gym env for RL
+  - `control_link.py` — clients (envs, recorders) on PULL 5560: actions held 100 ms, one controller, the robot's pad wins
+  - `session.py` — the demo-recording session (task, phase) the dashboard and recorders drive
+- `marty_gym/` — pip-installable (`pyproject.toml` at the root): `MartyEnv`, a Gym env that drives marty over the network, plus the wire protocol, pad mapping and camera client it shares with main.py
 - `tools/` — run by hand from the repo root, e.g. `python -m tools.encoder_check`
   - `check_home.py` — `deploy.sh` runs it to refuse a flash unless the arm is at home
   - `encoder_check.py` — moves the shoulder ~9° and back, compares encoder change to step count
@@ -242,7 +244,7 @@ Drives joints with a saved home to it using the encoder, **one at a time in this
 
 ### Soft limits
 
-Enforced in `Arm.step()`, which both the joystick loop and `robot_server.py` go through, so an agent can't bypass them. They're off only for the joint being calibrated.
+Enforced in `Arm.step()`, which every action goes through (robot pad, homing, and network clients via `core/control_link.py`), so an agent can't bypass them. They're off only for the joint being calibrated.
 
 - Within 10° of a limit, motion toward it is capped at ~5°/s
 - 1° short of a limit, motion toward it is blocked; motion away is always allowed

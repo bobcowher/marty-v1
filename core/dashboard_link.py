@@ -11,6 +11,7 @@ import zmq
 
 from core.calibration import JOINT_NAMES
 from core.robot import slow_zone_deg
+from marty_gym.protocol import PROTOCOL_VERSION
 
 STATE_PORT = 5557
 COMMAND_PORT = 5558
@@ -41,10 +42,13 @@ def encoder_status(raw):
     return 'ok' if raw >= 0 else ENCODER_FAULTS.get(raw, 'no sensor')
 
 
-def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=False):
-    """Everything the dashboard shows, JSON-serializable (None where unknown).
+def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=False, *,
+          link=None, session=None, action_source=None, homes_completed=0):
+    """Everything the dashboard and clients see, JSON-serializable (None where unknown).
 
-    action is what main.py sent the arm this loop (sticks or homing), None when idle.
+    action is what main.py sent the arm this loop (sticks, homing or a client), None when
+    idle; action_source says which. homes_completed counts finished homings, so a client
+    that asked for one can tell it finished even if it never saw homing=True.
     """
     pos = arm.joint_pos()
     cal = arm.calibration
@@ -68,13 +72,27 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
         'pad': pad_info(pad_state, pad_name),
         'action': None if action is None else [round(float(a), 2) for a in action],
         'homing': bool(homing),
+        'protocol': PROTOCOL_VERSION,
+        'control': link.state() if link else {'client': None, 'age_ms': None, 'link_stops': 0},
+        'clients': link.clients() if link else [],
+        'session': session.state() if session else None,
+        'action_source': action_source,
+        'homes_completed': homes_completed,
         't': time.monotonic(),  # same clock as camera frames, for pairing them
     }
 
 
-def handle(cmd, calibration):
+def handle(cmd, calibration, session=None, start_check=lambda: None):
     """Run one dashboard command; {'ok': True} or {'ok': False, 'error': ...}."""
     name = cmd.get('cmd')
+    if name in ('set_task', 'session') and session is None:
+        return {'ok': False, 'error': 'no session'}
+    if name == 'set_task':
+        error = session.set_task(cmd.get('task', ''))
+        return {'ok': True} if error is None else {'ok': False, 'error': error}
+    if name == 'session':
+        error = session.command(cmd.get('command'), start_check)
+        return {'ok': True} if error is None else {'ok': False, 'error': error}
     if name == 'calibrate':
         joint = cmd.get('joint')
         if not isinstance(joint, int) or not 0 <= joint < len(JOINT_NAMES):

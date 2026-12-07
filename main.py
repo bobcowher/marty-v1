@@ -3,9 +3,11 @@ import time
 from pygame_controllers import Pad
 
 from core.calibration import Calibration
+from core.control_link import ControlLink, arbitrate
 from core.controller import action_from, on_disconnect, presses
 from core.dashboard_link import DashboardLink, handle, state as dashboard_state
 from core.robot import Arm
+from core.session import Session, start_error
 from voice.link import VoicePublisher
 
 robot = Arm()
@@ -23,7 +25,14 @@ command_interval = 1.0 / COMMAND_RATE_HZ
 
 calibration = Calibration(robot, say=VoicePublisher().say)
 dashboard = DashboardLink()
-STATE_EVERY = COMMAND_RATE_HZ // 25  # publish state at 25 Hz
+STATE_EVERY = 1  # publish state every loop (50 Hz): clients step at 20 Hz and want it fresh
+
+# Clients (envs, recorders) on PULL 5560, and the demo-recording session
+link = ControlLink()
+session = Session()
+start_check = lambda: start_error(robot, link.clients(), link.gripper_required())
+home_requester = None  # client that asked for the current homing, None if the pad did
+homes_completed = 0
 loop_count = 0
 
 homing = False
@@ -42,7 +51,8 @@ while True:
 
     if was_connected and not pad_state.connected:
         on_disconnect(robot, calibration)
-        homing = False
+        if home_requester is None:
+            homing = False
     was_connected = pad_state.connected
 
     for name in presses(pad, pad_state):
@@ -55,44 +65,73 @@ while True:
                 calibration.cancel()
             else:
                 homing = True
+                home_requester = None
                 print("HOME: going home")
 
-    if dashboard.poll(lambda cmd: handle(cmd, calibration)):
+    for msg in link.poll():
+        if msg['kind'] == 'session':
+            error = session.command(msg['command'], start_check)
+            print(f"SESSION: {msg['client']} {msg['command']}" + (f" refused: {error}" if error else ''))
+        elif msg['kind'] == 'home' and not calibration.active:
+            homing = True
+            home_requester = msg['client']
+            print(f"HOME: going home for {home_requester}")
+
+    if dashboard.poll(lambda cmd: handle(cmd, calibration, session, start_check)):
         # Gripper homing blocked for seconds; presses made while waiting are
         # stale (a stale Start would lock a zero)
         pad.clear_presses()
     if calibration.active and homing:
         homing = False  # calibrating a joint from the dashboard stops homing
         print("HOME: cancelled by calibration")
-    action = action_from(pad_state)
     sent = None  # what the arm got this loop (after limits), for the dashboard
+    source, action = arbitrate(action_from(pad_state), homing, calibration.active, link.client_action())
 
-    if action is not None:
+    if source == 'pad':
         if homing:
             homing = False
+            home_requester = None
             print("HOME: cancelled by stick input")
         print(action)
         robot.step(action)
         sent = robot.last_action
-    elif homing and pad_state.ready:  # never home on a pad that isn't live
-        home_action = robot.home_action()
-        if home_action is None:
-            homing = False
-            robot.stop()
-            print(f"HOME: done, joint_pos={robot.joint_pos()}")
+    elif source == 'homing':
+        # Never home on a pad that isn't live, nor for a client that has gone quiet
+        live = link.alive(home_requester) if home_requester else pad_state.ready
+        if not live:
+            if home_requester:
+                homing = False
+                home_requester = None
+                robot.stop()
+                print("HOME: stopped, the client that asked went quiet")
         else:
-            robot.step(home_action)
+            home_action = robot.home_action()
+            if home_action is None:
+                homing = False
+                home_requester = None
+                homes_completed += 1
+                robot.stop()
+                print(f"HOME: done, joint_pos={robot.joint_pos()}")
+            else:
+                robot.step(home_action)
+                sent = robot.last_action
+    elif source == 'client':
+        if action.any():
+            robot.step(action)
             sent = robot.last_action
+        else:
+            robot.stop()  # an all-zero action stops the arm at once
+    if link.pop_link_stop():
+        robot.stop()
+        print("CONTROL: client went quiet mid-motion - arm stopped")
 
     loop_count += 1
     if loop_count % STATE_EVERY == 0:
-        dashboard.publish(dashboard_state(robot, calibration, pad_state, pad.name, sent, homing))
+        dashboard.publish(dashboard_state(robot, calibration, pad_state, pad.name, sent, homing,
+                                          link=link, session=session, homes_completed=homes_completed,
+                                          action_source=source if sent is not None else None))
 
     # Rate limit to prevent flooding serial
     elapsed = time.time() - loop_start
     if elapsed < command_interval:
         time.sleep(command_interval - elapsed)
-
-
-
-

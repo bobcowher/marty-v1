@@ -142,3 +142,39 @@ def test_state_says_why_each_encoder_is_down(arm):
     s = state(arm, Calibration(arm, say=lambda t: None))
     assert s['encoder_status'] == ['no sensor', 'ok', 'no magnet', 'read error', 'no mux']
     assert s['encoders_ok'] == [False, True, False, False, False]
+
+
+def test_state_carries_session_control_and_clients(arm):
+    from core.control_link import ControlLink
+    from core.session import Session
+    link = ControlLink(port=0)
+    try:
+        s = state(arm, Calibration(arm, say=lambda t: None), link=link, session=Session(),
+                  action_source='client', homes_completed=2)
+    finally:
+        link.close()
+    json.dumps(s)
+    assert s['protocol'] == 1
+    assert s['control'] == {'client': None, 'age_ms': None, 'link_stops': 0}
+    assert s['clients'] == []
+    assert s['session']['phase'] == 'idle'
+    assert s['action_source'] == 'client' and s['homes_completed'] == 2
+
+
+def test_state_defaults_without_link_or_session(arm):
+    s = state(arm, Calibration(arm, say=lambda t: None))
+    assert s['session'] is None and s['clients'] == []
+    assert s['control'] == {'client': None, 'age_ms': None, 'link_stops': 0}
+    assert s['homes_completed'] == 0 and s['action_source'] is None
+
+
+def test_handle_set_task_and_session_commands(arm):
+    from core.session import Session
+    cal, session = Calibration(arm, say=lambda t: None), Session()
+    assert handle({'cmd': 'set_task', 'task': 'pick up the cup'}, cal, session) == {'ok': True}
+    assert handle({'cmd': 'session', 'command': 'start'}, cal, session, lambda: None) == {'ok': True}
+    assert session.phase == 'recording'
+    assert handle({'cmd': 'session', 'command': 'keep'}, cal, session) == \
+        {'ok': False, 'error': "can't keep while recording"}
+    assert handle({'cmd': 'session', 'command': 'explode'}, cal, session)['ok'] is False
+    assert handle({'cmd': 'set_task', 'task': 'x'}, cal, None)['ok'] is False
