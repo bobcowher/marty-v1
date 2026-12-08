@@ -16,7 +16,8 @@ from marty_gym.protocol import CONTROL_PORT, parse
 HOLD_S = 0.1          # a client action is used for this long after it arrives
 CLAIM_S = 1.0         # the controlling client loses control after this long silent
 CLIENT_TTL_S = 2.0    # clients are listed this long after their last message
-HOME_ALIVE_S = 0.25   # client-requested homing needs a message at least this often
+HOME_ALIVE_S = 1.0    # client-requested homing needs a message at least this often
+                      # (0.25 s let a Wi-Fi blip strand the arm mid-homing, 2026-12-07)
 
 
 def arbitrate(pad_action, homing, calibrating, client_action):

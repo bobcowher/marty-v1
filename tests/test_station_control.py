@@ -104,3 +104,24 @@ def test_snapshot_pad_says_once_when_there_is_no_pad_and_when_it_drops():
     snap.read(); snap.read()
     assert lines == ["No station pad yet: plug one in any time",
                      "Station pad disconnected: plug one in any time"]
+
+
+class SlowBuzzPad(Pad):
+    def __init__(self):
+        super().__init__(State(ready=True))
+        self.buzzed = []
+
+    def buzz(self, pulses=1, **kw):
+        time.sleep(0.5 * pulses)          # what pygame_controllers does: sleeps through the pulses
+        self.buzzed.append(pulses)
+
+
+def test_buzz_never_blocks_the_control_loop():
+    # A blocking buzz on keep stopped marty's homing: no hello for 0.5-1.5 s (2026-12-07)
+    pad = SlowBuzzPad()
+    snap = SnapshotPad(pad, log=lambda m: None)
+    t = time.monotonic()
+    snap.buzz(3)
+    assert time.monotonic() - t < 0.05
+    run_until(None, lambda: pad.buzzed == [3], timeout=3)
+    assert pad.buzzed == [3]

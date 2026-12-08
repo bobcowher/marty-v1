@@ -98,9 +98,11 @@ def test_clients_listed_for_2s_with_status(rig):
     send(hello_msg('R', 1, {'episode': 3}))
     assert link.clients() == [{'name': 'R', 'age_ms': 0.0, 'status': {'episode': 3}}]
     assert link.alive('R')
-    now[0] += 0.3
+    now[0] += 0.9              # a Wi-Fi blip mustn't stop a client's homing (2026-12-07)
+    assert link.alive('R')
+    now[0] += 0.2
     assert not link.alive('R')
-    now[0] += 1.71
+    now[0] += 0.91
     assert link.clients() == []
 
 

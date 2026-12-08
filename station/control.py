@@ -32,6 +32,11 @@ class SnapshotPad:
         self._last = state
         return state
 
+    def buzz(self, *args, **kwargs):
+        """Rumble on its own thread: the pad library sleeps through the pulses (0.5-1.5 s),
+        and the control loop going quiet that long stops a homing marty is doing for us."""
+        threading.Thread(target=self._pad.buzz, args=args, kwargs=kwargs, daemon=True).start()
+
     def info(self):
         """pad_info() of the last read, or None before the first."""
         return None if self._last is None else pad_info(self._last, getattr(self._pad, 'name', None))
