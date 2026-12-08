@@ -289,7 +289,8 @@ def test_ready_to_home_waits_for_every_homed_joint_to_read():
     assert not make_arm([-1, 919, -1, -1, 10], {}).ready_to_home()      # nothing to home
 
 
-# Tilt past home toward -90 also pins the spinner (Robert 2026-12-07): bring it to home first
+# Tilt at or past home toward -90 also pins the spinner (Robert 2026-12-07): before the
+# spinner homes, tilt goes 10 deg straighter than home (-41.9)
 WRIST_CAL = {2: {'zero_raw': 3875, 'home': 0.0}, 3: {'zero_raw': 1000, 'home': -51.9}, 4: {'zero_raw': 0, 'home': 0}}
 
 
@@ -297,16 +298,29 @@ def tilt_raw(deg):
     return round(1000 + robot.ANGLE_SIGN[3] * deg * DEG) % 4096
 
 
-def test_home_untilts_the_wrist_before_the_spinner_when_tilt_is_past_home():
+def test_home_straightens_the_wrist_before_the_spinner_when_tilt_is_past_home():
     arm = make_arm([-1, -1, 3875, tilt_raw(-80), 300], WRIST_CAL)
     assert arm.joint_pos()[3] == pytest.approx(-80, abs=0.1)
     a = arm.home_action()
     assert a[4] == 0 and a[2] == 0
-    assert np.sign(a[3]) == robot.ACTION_SIGN[3]           # toward home, i.e. up from -80
+    assert np.sign(a[3]) == robot.ACTION_SIGN[3]           # toward straight, i.e. up from -80
 
 
-def test_tilt_at_home_goes_straight_to_the_elbow_lift():
-    arm = make_arm([-1, -1, 3875, tilt_raw(-52.5), 300], WRIST_CAL)   # within tolerance
+def test_tilt_at_home_still_straightens_10_deg_before_the_spinner():
+    arm = make_arm([-1, -1, 3875, tilt_raw(-51.9), 300], WRIST_CAL)
+    a = arm.home_action()
+    assert a[4] == 0 and a[2] == 0
+    assert np.sign(a[3]) == robot.ACTION_SIGN[3]
+
+
+def test_tilt_just_short_of_the_clearance_keeps_straightening():
+    arm = make_arm([-1, -1, 3875, tilt_raw(-43), 300], WRIST_CAL)
+    a = arm.home_action()
+    assert np.sign(a[3]) == robot.ACTION_SIGN[3] and a[2] == 0
+
+
+def test_tilt_past_the_clearance_goes_on_to_the_elbow_lift():
+    arm = make_arm([-1, -1, 3875, tilt_raw(-41), 300], WRIST_CAL)
     a = arm.home_action()
     assert a[3] == 0 and a[2] != 0
 

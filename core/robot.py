@@ -42,9 +42,10 @@ JOINT_RANGES = {
 # spinner, shoulder, base, elbow, tilt.
 HOME_ORDER = [4, 1, 0, 2, 3]
 # With the elbow at rest the spinner can't turn (Robert 2026-12-07), so before homing the
-# spinner the elbow moves out to this; it comes back to rest later in HOME_ORDER. Tilt past
-# its home toward -90 pins it too, so that is brought back to home first.
+# spinner the elbow moves out to this; it comes back to rest later in HOME_ORDER. Tilt at or
+# past its home toward -90 pins it too, so first tilt straightens to this far past home.
 ELBOW_SPINNER_CLEARANCE_DEG = 10.0
+TILT_SPINNER_CLEARANCE_DEG = 10.0
 
 HOME_TOLERANCE_DEG = 1.0
 HOME_SLOW_DEG = 10.0     # start slowing down this far from home
@@ -355,10 +356,12 @@ class Arm():
                 return None
 
         spinner_off = 4 in homed and abs(homed[4]['home'] - pos[4]) > HOME_TOLERANCE_DEG
-        if spinner_off and 3 in homed and pos[3] < homed[3]['home'] - HOME_TOLERANCE_DEG:
-            # Tilt past home toward -90 pins the spinner too (Robert 2026-12-07): untilt first.
-            # Toward home only loosens the wrist, so it's safe with the spinner off home.
-            return self._move_toward_home(3, homed[3]['home'] - pos[3])
+        tilt_clear = homed[3]['home'] + TILT_SPINNER_CLEARANCE_DEG if 3 in homed else None
+        if spinner_off and tilt_clear is not None and pos[3] < tilt_clear:
+            # Tilt at home or toward -90 pins the spinner too (Robert 2026-12-07): straighten
+            # it 10 deg past home first. Straightening only loosens the wrist, so it's safe
+            # with the spinner off home; tilt comes back to home last in HOME_ORDER.
+            return self._move_toward_home(3, tilt_clear - pos[3])
         if spinner_off and 2 in homed and pos[2] < ELBOW_SPINNER_CLEARANCE_DEG:
             # Slowly; lifting only ever moves it out, so jitter at the line can't oscillate
             action = np.zeros(6)
