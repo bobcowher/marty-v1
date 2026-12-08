@@ -246,3 +246,34 @@ def test_home_gives_up_on_a_lost_gripper():
     arm.gripper = OpeningGripper(goal=500)
     arm.gripper._lost = True
     assert arm.home_action() is None
+
+
+# Elbow at rest pins the spinner (Robert 2026-12-07): it needs the elbow out ~10 deg first
+ELBOW_SPINNER_CAL = {2: {'zero_raw': 3875, 'home': 0.0}, 4: {'zero_raw': 0, 'home': 0}}
+DEG = 4096 / 360
+
+
+def test_home_lifts_the_elbow_before_spinning_when_the_elbow_is_at_rest():
+    arm = make_arm([-1, -1, 3875, -1, 300], ELBOW_SPINNER_CAL)
+    a = arm.home_action()
+    assert a[4] == 0
+    assert a[2] == pytest.approx(robot.ACTION_SIGN[2] * robot.HOME_MIN_SPEED)   # away from rest, slowly
+
+
+def test_home_spins_once_the_elbow_is_clear():
+    clear = round(3875 + (robot.ELBOW_SPINNER_CLEARANCE_DEG + 0.5) * DEG)
+    arm = make_arm([-1, -1, clear, -1, 300], ELBOW_SPINNER_CAL)
+    a = arm.home_action()
+    assert a[4] != 0 and a[2] == 0
+
+
+def test_home_brings_the_elbow_back_after_the_spinner():
+    clear = round(3875 + (robot.ELBOW_SPINNER_CLEARANCE_DEG + 0.5) * DEG)
+    arm = make_arm([-1, -1, clear, -1, 0], ELBOW_SPINNER_CAL)        # spinner home
+    a = arm.home_action()
+    assert a[4] == 0 and np.sign(a[2]) == -robot.ACTION_SIGN[2]        # back toward rest
+
+
+def test_no_elbow_lift_when_the_spinner_is_already_home():
+    arm = make_arm([-1, -1, 3875, -1, 0], ELBOW_SPINNER_CAL)
+    assert arm.home_action() is None

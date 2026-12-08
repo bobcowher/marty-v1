@@ -41,6 +41,9 @@ JOINT_RANGES = {
 # Back homes one joint at a time in this order, to avoid running into things:
 # spinner, shoulder, base, elbow, tilt.
 HOME_ORDER = [4, 1, 0, 2, 3]
+# With the elbow at rest the spinner can't turn (Robert 2026-12-07), so before homing the
+# spinner the elbow moves out to this; it comes back to rest later in HOME_ORDER.
+ELBOW_SPINNER_CLEARANCE_DEG = 10.0
 
 HOME_TOLERANCE_DEG = 1.0
 HOME_SLOW_DEG = 10.0     # start slowing down this far from home
@@ -342,6 +345,13 @@ class Arm():
             if math.isnan(pos[j]):
                 print(f"No encoder reading on joint {j} - homing stopped")
                 return None
+
+        spinner_off = 4 in homed and abs(homed[4]['home'] - pos[4]) > HOME_TOLERANCE_DEG
+        if spinner_off and 2 in homed and pos[2] < ELBOW_SPINNER_CLEARANCE_DEG:
+            # Slowly; lifting only ever moves it out, so jitter at the line can't oscillate
+            action = np.zeros(6)
+            action[2] = ACTION_SIGN[2] * HOME_MIN_SPEED
+            return action
 
         for j in HOME_ORDER:
             if j not in homed:
