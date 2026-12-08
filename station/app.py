@@ -25,9 +25,12 @@ NOT_RESPONDING = 'main.py not responding'
 
 
 def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0,
-               stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []}):
+               stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []},
+               rename=None):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
     stats(): the dataset summary (marty_v1_data.stats.summarize of the recording root).
+    rename(task, description): relabel a task folder's demos (marty_v1_data.rename.rename_task);
+    raises ValueError for bad input, FileExistsError / RuntimeError when it can't now.
     video_min_gap_s caps /video (0 = every frame; worth 0.1 when the station runs on marty)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
@@ -64,6 +67,20 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         from marty_v1_data.dataset import task_slug
         task = request.args.get('task', '').strip()
         return jsonify({**stats(), 'current': task_slug(task) if task else None})
+
+    @app.post('/api/rename_task')
+    def rename_task():
+        body = request.get_json(silent=True) or {}
+        task, description = body.get('task'), body.get('description')
+        if rename is None or not isinstance(task, str) or not isinstance(description, str):
+            return jsonify({'ok': False, 'error': 'task and description are required'}), 400
+        try:
+            result = rename(task, description)
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        except (FileExistsError, RuntimeError) as e:
+            return jsonify({'ok': False, 'error': str(e)}), 409
+        return jsonify({'ok': True, **result})
 
     @app.get('/api/stream')
     def stream():

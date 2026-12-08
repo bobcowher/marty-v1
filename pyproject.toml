@@ -17,7 +17,7 @@ dependencies = ["gymnasium>=1.0", "pyzmq", "numpy", "Pillow"]
 station = [
     "flask",
     "pygame-controllers @ git+https://github.com/bobcowher/pygame-controllers@v0.2.0",
-    "marty-v1-data @ git+https://github.com/bobcowher/marty-v1-data@a009eca",
+    "marty-v1-data @ git+https://github.com/bobcowher/marty-v1-data@64a6e96",
 ]
 
 [tool.setuptools]

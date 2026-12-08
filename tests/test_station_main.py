@@ -36,3 +36,35 @@ def test_station_stats_read_the_recording_root(tmp_path):
     app, _ = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
     body = app.test_client().get('/api/stats').get_json()
     assert body['total']['demos'] == 0 and body['tasks'] == []
+
+
+def save_shard(root, task):
+    import numpy as np
+    from marty_v1_data.dataset import DatasetShard
+    s = DatasetShard(10, task, control_hz=20, gripper_present=False, calibration={}, marty_commit='',
+                     data_commit='', root=str(root))
+    info = {'jpeg': b'\xff\xd8', 'applied_action': None, 'link_ok': True, 'state_t': 0.0, 'frame_t': 0.0,
+            'client_t': 0.0, 'frame_age_ms': 0.0, 'obs_age_ms': 0.0}
+    s.store({'joint_pos': np.zeros(6, np.float32), 'joint_vel': np.zeros(6, np.float32)}, np.zeros(6), info,
+            done=False, exclude_action=False)
+    s.save()
+
+
+def test_station_renames_a_task_in_the_recording_root(tmp_path):
+    save_shard(tmp_path, "Pick up the purple cube")
+    app, _ = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    client = app.test_client()
+    r = client.post('/api/rename_task', json={'task': 'pick_up_the_purple_cube',
+                                              'description': 'Pick up the purple block'})
+    assert r.get_json()['ok'] is True
+    tasks = client.get('/api/stats').get_json()['tasks']
+    assert [(t['task'], t['description']) for t in tasks] == [('pick_up_the_purple_block', 'Pick up the purple block')]
+
+
+def test_station_refuses_to_rename_during_a_demo(tmp_path):
+    save_shard(tmp_path, "Pick up the purple cube")
+    app, loop = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    loop.recorder.mode = 'recording'
+    r = app.test_client().post('/api/rename_task', json={'task': 'pick_up_the_purple_cube', 'description': 'X'})
+    assert r.status_code == 409 and 'demo' in r.get_json()['error']
+    assert (tmp_path / 'pick_up_the_purple_cube').is_dir()

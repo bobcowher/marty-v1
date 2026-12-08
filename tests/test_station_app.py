@@ -3,6 +3,8 @@ import json
 import threading
 import time
 
+import pytest
+
 from camera.client import Frame
 from station.app import create_app
 
@@ -293,3 +295,32 @@ def test_stats_reports_the_dataset_and_which_task_is_current():
     assert body['total'] == summary['total'] and body['tasks'] == summary['tasks']
     assert body['current'] == 'pick_up_the_stapler'
     assert client.get('/api/stats').get_json()['current'] is None
+
+
+def test_rename_task_renames_and_reports():
+    calls = []
+
+    def rename(task, description):
+        calls.append((task, description))
+        return {'task': 'put_the_purple_block_in_the_box', 'moved': 4, 'merged': True}
+    _, client = app_with(rename=rename)
+    r = client.post('/api/rename_task', json={'task': 'put_the_purple_cube_in_the_box',
+                                              'description': 'Put the purple block in the box'})
+    assert r.status_code == 200
+    assert r.get_json() == {'ok': True, 'task': 'put_the_purple_block_in_the_box', 'moved': 4, 'merged': True}
+    assert calls == [('put_the_purple_cube_in_the_box', 'Put the purple block in the box')]
+
+
+@pytest.mark.parametrize('error, status', [(ValueError("no task 'x'"), 400), (FileExistsError("clash"), 409),
+                                           (RuntimeError("a demo is in progress"), 409)])
+def test_rename_task_refusals_come_back_as_errors(error, status):
+    def rename(task, description):
+        raise error
+    _, client = app_with(rename=rename)
+    r = client.post('/api/rename_task', json={'task': 'x', 'description': 'Y'})
+    assert r.status_code == status and r.get_json() == {'ok': False, 'error': str(error)}
+
+
+def test_rename_task_needs_both_fields():
+    _, client = app_with(rename=lambda t, d: pytest.fail("called"))
+    assert client.post('/api/rename_task', json={'task': 'x'}).status_code == 400

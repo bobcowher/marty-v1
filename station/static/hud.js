@@ -467,7 +467,9 @@ function renderRecord() {
 // The dataset on this machine, per task. Fetched when the tab opens, the task changes or a
 // demo is kept: the files only change then, so nothing polls.
 const fmtMin = s => (s / 60).toFixed(1);
+let statsEditing = false;  // a task name is being edited: a refresh would wipe the input
 async function refreshStats() {
+  if (statsEditing) return;    // finishing the edit refreshes
   const task = $('task').value;  // mirrors the session's task unless being typed
   const seq = ++statsSeq;
   let body;
@@ -487,12 +489,66 @@ async function refreshStats() {
       if (i === cells.length - 1) td.className = 'last';
       tr.appendChild(td);
     });
+    const edit = htmlEl('button', { class: 'stats-edit', title: 'Rename this task (all its demos)' }, tr.cells[0]);
+    edit.textContent = 'EDIT';
+    edit.onclick = () => editTask(tr.cells[0], k, body.tasks);
     tr.title = k.task;
     return tr;
   });
   $('stats-table').tBodies[0].replaceChildren(...rows);
   $('stats-table').hidden = !rows.length;
   $('stats-empty').hidden = rows.length > 0;
+}
+
+function htmlEl(tag, attrs = {}, parent) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+// As marty_v1_data.dataset.task_slug: the folder a phrase records into
+const taskSlug = text => text.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+  .slice(0, 60).replace(/_+$/, '');
+
+function editTask(td, k, tasks) {
+  statsEditing = true;
+  $('stats-msg').textContent = '';
+  const input = htmlEl('input', { class: 'stats-input', value: k.description });
+  td.replaceChildren(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async save => {
+    if (done) return;
+    done = true;
+    const text = input.value.trim();
+    if (save && text && text !== k.description) await renameTask(k, text, tasks);
+    statsEditing = false;
+    refreshStats();
+  };
+  input.onkeydown = e => {
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') finish(false);
+  };
+  input.onblur = () => finish(false);
+}
+
+async function renameTask(k, text, tasks) {
+  const into = tasks.find(t => t.task === taskSlug(text) && t.task !== k.task);
+  const n = `${k.demos} demo${k.demos === 1 ? '' : 's'}`;
+  const ask = into ? `Merge ${n} of "${k.description}" into "${into.description}" (${into.demos} demos)?`
+                   : `Rename ${n} from "${k.description}" to "${text}"?`;
+  if (!confirm(ask)) return;
+  let reply;
+  try {
+    const r = await fetch('/api/rename_task', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                body: JSON.stringify({ task: k.task, description: text }) });
+    reply = await r.json();
+  } catch (e) { reply = { ok: false, error: 'station not responding' }; }
+  $('stats-msg').textContent = reply.ok
+    ? `${reply.moved} demo${reply.moved === 1 ? '' : 's'} ${reply.merged ? 'merged into' : 'renamed to'} "${text}"`
+    : `Rename failed: ${reply.error}`;
+  $('stats-msg').className = reply.ok ? 'dim' : 'error';
 }
 
 async function sendTask() {

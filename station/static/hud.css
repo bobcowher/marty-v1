@@ -203,6 +203,12 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 #stats-table td:first-child { color: var(--white); white-space: normal; }
 #stats-table tr.current td { color: var(--amber); text-shadow: 0 0 6px var(--amber); }
 #stats-table td.last { color: var(--dim); font-size: 14px; }
+#stats-table .stats-edit { font-size: 10px; padding: 1px 5px; margin-left: 8px; opacity: 0; vertical-align: middle; }
+#stats-table tr:hover .stats-edit, #stats-table .stats-edit:focus { opacity: 1; }
+#stats-table .stats-input { width: 100%; min-width: 18em; box-sizing: border-box; font: inherit; color: var(--white); background: var(--bg);
+                            border: 1px solid var(--cyan); padding: 1px 4px; }
+#stats-msg { margin-top: 6px; font-size: 13px; min-height: 1em; }
+#stats-msg.error { color: var(--red); }
 .pad-help { border-top: 1px solid var(--line); padding-top: 12px; }
 .label-inline { font-size: 12px; letter-spacing: .15em; color: var(--dim); margin-bottom: 8px; }
 .pad-help dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0; font-size: 20px; }

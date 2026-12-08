@@ -17,13 +17,20 @@ def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0
     """(Flask app, ControlLoop) on one Marty connection. The loop isn't started."""
     from marty_gym.env import MartyEnv
     import marty_v1_data
+    from marty_v1_data.rename import rename_task
     from marty_v1_data.stats import summarize
     pad = SnapshotPad(pad)
     env = MartyEnv(marty, control_hz=CONTROL_HZ)
     recorder = DemoRecorder(env, pad, root=root, no_gripper=no_gripper,
                             data_commit=git_commit(os.path.dirname(marty_v1_data.__file__)))
+
+    def rename(task, description):
+        if recorder.mode != 'idle':  # a demo being recorded or reviewed saves into its task's folder
+            raise RuntimeError("a demo is in progress: keep or discard it first")
+        return rename_task(root, task, description)
+
     app = create_app(marty, pad_info=pad.info, video_min_gap_s=video_min_gap_s,
-                     stats=lambda: summarize(root))
+                     stats=lambda: summarize(root), rename=rename)
     return app, ControlLoop(recorder, hz=CONTROL_HZ, robot=robot)
 
 
