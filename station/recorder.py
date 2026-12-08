@@ -12,12 +12,12 @@ Client pad:
 
 Between demos (idle) the pad drives the arm without recording: the station is the
 controller, with main.py's robot pad still overriding it. Nothing is sent while a
-finished demo homes for review.
+finished demo waits for review; the arm stays where the demo ended.
 
 Every control step is recorded, idle ones included (flagged by the shard); the
 reader filters. After done, done_steps more steps are recorded labelled done while
-the operator keeps driving or lets go, then the arm homes and the demo waits for
-keep / discard.
+the operator keeps driving or lets go, then the demo waits for keep / discard.
+The next demo homes when it starts.
 """
 import subprocess
 
@@ -171,10 +171,9 @@ class DemoRecorder:
             if phase != 'done_hold':
                 self._drop("Discarded.")
             elif self.done_left <= 0:
-                self.env.send_session('held')
-                self.env.request_home()
+                self.env.send_session('held')  # no homing here: the arm stays where the demo ended
                 self.mode = 'review'
-                print("Going home. Right face button to keep, left to discard (8BitDo: A / Y; Xbox: B / X), "
+                print("Right face button to keep, left to discard (8BitDo: A / Y; Xbox: B / X), "
                       "or KEEP / DISCARD on the dashboard.")
 
     def _drop(self, message):

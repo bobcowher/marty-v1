@@ -150,7 +150,7 @@ def test_recording_steps_every_tick_and_flags_idle(rig):
     assert rec.status()['step'] == 5
 
 
-def test_done_hold_records_20_done_steps_then_held_and_home(rig):
+def test_done_hold_records_20_done_steps_then_held_without_homing(rig):
     env, pad, rec, _ = rig
     start_demo(env, pad, rec)
     pad.move()
@@ -161,7 +161,8 @@ def test_done_hold_records_20_done_steps_then_held_and_home(rig):
         rec.tick()
     done = rec.shard.arrays['done'][:rec.shard.mem_ctr]
     assert done.sum() == 20
-    assert env.sessions()[-1] == 'held' and env.calls[-1] == 'home' or 'home' in env.calls
+    assert env.sessions()[-1] == 'held'
+    assert 'home' not in env.calls    # the arm stays where the demo ended (Robert 2026-12-07)
     assert env.session['phase'] == 'review'
 
 
@@ -285,7 +286,7 @@ def test_start_pressed_before_a_demo_closes_does_not_start_the_next(rig, when):
     for _ in range(21):
         rec.tick()
     if when == 'review':
-        pad.presses.add('Start')           # an extra press while it homes for review
+        pad.presses.add('Start')           # an extra press while it waits for review
     press(pad, rec, 'B')
     rec.tick()                             # kept: idle again
     for _ in range(3):
