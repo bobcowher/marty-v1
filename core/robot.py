@@ -42,7 +42,8 @@ JOINT_RANGES = {
 # spinner, shoulder, base, elbow, tilt.
 HOME_ORDER = [4, 1, 0, 2, 3]
 # With the elbow at rest the spinner can't turn (Robert 2026-12-07), so before homing the
-# spinner the elbow moves out to this; it comes back to rest later in HOME_ORDER.
+# spinner the elbow moves out to this; it comes back to rest later in HOME_ORDER. Tilt past
+# its home toward -90 pins it too, so that is brought back to home first.
 ELBOW_SPINNER_CLEARANCE_DEG = 10.0
 
 HOME_TOLERANCE_DEG = 1.0
@@ -354,6 +355,10 @@ class Arm():
                 return None
 
         spinner_off = 4 in homed and abs(homed[4]['home'] - pos[4]) > HOME_TOLERANCE_DEG
+        if spinner_off and 3 in homed and pos[3] < homed[3]['home'] - HOME_TOLERANCE_DEG:
+            # Tilt past home toward -90 pins the spinner too (Robert 2026-12-07): untilt first.
+            # Toward home only loosens the wrist, so it's safe with the spinner off home.
+            return self._move_toward_home(3, homed[3]['home'] - pos[3])
         if spinner_off and 2 in homed and pos[2] < ELBOW_SPINNER_CLEARANCE_DEG:
             # Slowly; lifting only ever moves it out, so jitter at the line can't oscillate
             action = np.zeros(6)
@@ -366,11 +371,15 @@ class Arm():
             err = homed[j]['home'] - pos[j]
             if abs(err) <= HOME_TOLERANCE_DEG:
                 continue
-            speed = HOME_MIN_SPEED + (HOME_MAX_SPEED - HOME_MIN_SPEED) * min(abs(err) / HOME_SLOW_DEG, 1.0)
-            action = np.zeros(6)
-            action[j] = ACTION_SIGN[j] * np.sign(err) * speed
-            return action
+            return self._move_toward_home(j, err)
         return None
+
+    def _move_toward_home(self, j, err):
+        """Action driving joint j by err degrees toward home, slowing over the last HOME_SLOW_DEG."""
+        speed = HOME_MIN_SPEED + (HOME_MAX_SPEED - HOME_MIN_SPEED) * min(abs(err) / HOME_SLOW_DEG, 1.0)
+        action = np.zeros(6)
+        action[j] = ACTION_SIGN[j] * np.sign(err) * speed
+        return action
 
     def _track_motion(self, action):
         """Model how fast each braking joint is really turning (the firmware ramps toward

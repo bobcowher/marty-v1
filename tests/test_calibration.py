@@ -287,3 +287,37 @@ def test_ready_to_home_waits_for_every_homed_joint_to_read():
     assert not make_arm([-1, 919, -1, -1, -1], cal).ready_to_home()     # spinner not read yet
     assert make_arm([-1, 919, -1, -1, 10], cal).ready_to_home()         # base has no home: not needed
     assert not make_arm([-1, 919, -1, -1, 10], {}).ready_to_home()      # nothing to home
+
+
+# Tilt past home toward -90 also pins the spinner (Robert 2026-12-07): bring it to home first
+WRIST_CAL = {2: {'zero_raw': 3875, 'home': 0.0}, 3: {'zero_raw': 1000, 'home': -51.9}, 4: {'zero_raw': 0, 'home': 0}}
+
+
+def tilt_raw(deg):
+    return round(1000 + robot.ANGLE_SIGN[3] * deg * DEG) % 4096
+
+
+def test_home_untilts_the_wrist_before_the_spinner_when_tilt_is_past_home():
+    arm = make_arm([-1, -1, 3875, tilt_raw(-80), 300], WRIST_CAL)
+    assert arm.joint_pos()[3] == pytest.approx(-80, abs=0.1)
+    a = arm.home_action()
+    assert a[4] == 0 and a[2] == 0
+    assert np.sign(a[3]) == robot.ACTION_SIGN[3]           # toward home, i.e. up from -80
+
+
+def test_tilt_at_home_goes_straight_to_the_elbow_lift():
+    arm = make_arm([-1, -1, 3875, tilt_raw(-52.5), 300], WRIST_CAL)   # within tolerance
+    a = arm.home_action()
+    assert a[3] == 0 and a[2] != 0
+
+
+def test_tilt_on_the_loose_side_of_home_waits_its_turn():
+    arm = make_arm([-1, -1, 3875, tilt_raw(-20), 300], WRIST_CAL)
+    a = arm.home_action()
+    assert a[3] == 0 and a[2] != 0
+
+
+def test_tilt_past_home_with_the_spinner_home_follows_the_normal_order():
+    arm = make_arm([-1, -1, 3875 + 200, tilt_raw(-80), 0], WRIST_CAL)   # elbow out, spinner home
+    a = arm.home_action()
+    assert a[2] != 0 and a[3] == 0                          # elbow before tilt, as HOME_ORDER says
