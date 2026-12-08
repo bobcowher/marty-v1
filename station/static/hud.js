@@ -467,6 +467,7 @@ function renderRecord() {
 // The dataset on this machine, per task. Fetched when the tab opens, the task changes or a
 // demo is kept: the files only change then, so nothing polls.
 const fmtMin = s => (s / 60).toFixed(1);
+const fmtSize = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
 let statsEditing = false;  // a task name is being edited: a refresh would wipe the input
 async function refreshStats() {
   if (statsEditing) return;    // finishing the edit refreshes
@@ -476,12 +477,12 @@ async function refreshStats() {
   try { body = await (await fetch('/api/stats?task=' + encodeURIComponent(task))).json(); } catch (e) { return; }
   if (seq !== statsSeq) return;  // a newer request was sent while this one was in flight
   const t = body.total;
-  $('stats-total').textContent = `${t.demos} DEMOS · ${t.today} TODAY · ${fmtMin(t.seconds)} MIN`;
+  $('stats-total').textContent = `${t.demos} DEMOS · ${t.today} TODAY · ${fmtMin(t.seconds)} MIN · ${fmtSize(t.bytes)}`;
   const rows = body.tasks.map(k => {
     const tr = document.createElement('tr');
     if (k.task === body.current) tr.className = 'current';
-    const cells = [k.description, k.demos, k.today, fmtMin(k.seconds), `${k.mean_seconds.toFixed(0)}s`,
-                   `${Math.round(100 * k.idle_frac)}%`, k.fumbled,
+    const cells = [k.description, '', k.demos, k.today, fmtMin(k.seconds), `${k.mean_seconds.toFixed(0)}s`,
+                   `${Math.round(100 * k.idle_frac)}%`, k.fumbled, fmtSize(k.bytes),
                    k.today ? k.last.slice(11, 16) : k.last.slice(5, 10)];  // today: the time; else the date
     cells.forEach((v, i) => {
       const td = document.createElement('td');
@@ -489,7 +490,7 @@ async function refreshStats() {
       if (i === cells.length - 1) td.className = 'last';
       tr.appendChild(td);
     });
-    const edit = htmlEl('button', { class: 'stats-edit', title: 'Rename this task (all its demos)' }, tr.cells[0]);
+    const edit = htmlEl('button', { class: 'stats-edit', title: 'Rename this task (all its demos)' }, tr.cells[1]);
     edit.textContent = 'EDIT';
     edit.onclick = () => editTask(tr.cells[0], k, body.tasks);
     tr.title = k.task;
