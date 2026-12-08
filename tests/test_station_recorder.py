@@ -126,10 +126,9 @@ def press(pad, rec, name, ticks=1):
 
 
 def start_demo(env, pad, rec):
-    resets = env.calls.count('reset')
     press(pad, rec, 'Start')   # idle: asks main.py to start
-    rec.tick()                 # sees recording: resets (homes) and opens a shard
-    assert env.calls.count('reset') == resets + 1
+    rec.tick()                 # sees recording: opens a shard
+    assert rec.mode == 'recording'
 
 
 def test_start_press_when_idle_requests_session_start(rig):
@@ -262,17 +261,11 @@ def test_discard_from_dashboard_mid_demo_drops_the_shard(rig):
     assert rec.shard is None
 
 
-def test_homing_that_never_finishes_discards_instead_of_crashing(rig):
+def test_starting_a_demo_does_not_home(rig):
     env, pad, rec, _ = rig
-
-    def stuck():
-        env.calls.append('reset')
-        raise TimeoutError("marty didn't finish homing within 60 s")
-    env.reset = stuck
-    press(pad, rec, 'Start')
-    rec.tick()
-    assert rec.mode == 'idle' and rec.shard is None
-    assert env.sessions()[-1] == 'discard' and pad.buzzes[-1] == 2
+    start_demo(env, pad, rec)
+    assert 'reset' not in env.calls and 'home' not in env.calls   # Robert 2026-12-07: Back homes
+    assert rec.shard is not None
 
 
 @pytest.mark.parametrize('when', ['done_hold', 'review'])

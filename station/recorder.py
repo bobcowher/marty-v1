@@ -17,7 +17,7 @@ finished demo waits for review; the arm stays where the demo ended.
 Every control step is recorded, idle ones included (flagged by the shard); the
 reader filters. After done, done_steps more steps are recorded labelled done while
 the operator keeps driving or lets go, then the demo waits for keep / discard.
-The next demo homes when it starts.
+Nothing homes on its own: Back homes the arm when the operator wants it.
 """
 import subprocess
 
@@ -106,15 +106,9 @@ class DemoRecorder:
 
     def _begin(self, session):
         self.last_episode = session['episode']
-        print(f"\nDemo {self.last_episode}: {session['task']}. Homing...")
-        try:
-            self.obs, self.info = self.env.reset()
-        except TimeoutError as e:  # e.g. the robot's own pad took over and cancelled homing
-            self.env.send_session('discard')
-            self.pad.clear_presses()
-            self._drop(f"{e}. Discarded.")
-            return
-        self.pad.clear_presses()  # presses made while homing are stale
+        print(f"\nDemo {self.last_episode}: {session['task']}.")
+        # No homing: the demo starts wherever the arm is; Back homes when wanted (Robert 2026-12-07)
+        self.obs, self.info = self.env.observe()
         state = self.info.get('state') or {}
         self.shard = DatasetShard(self.max_steps + self.done_steps + 1, session['task'],
                                   control_hz=self.env.control_hz, gripper_present=not self.no_gripper,
