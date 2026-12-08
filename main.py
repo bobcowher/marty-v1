@@ -39,6 +39,10 @@ homes_completed = 0
 loop_count = 0
 
 homing = False
+# Powering marty on means someone pressed its switch, so home once the encoders read,
+# without waiting for a live pad. Stick input still cancels it.
+boot_home_pending = True
+boot_homing = False
 was_connected = pad.connected
 
 while True:
@@ -48,6 +52,14 @@ while True:
     robot.get_position()
 
     pad_state = pad.read()
+    if boot_home_pending and robot.ready_to_home():
+        boot_home_pending = False
+        if not homing and not calibration.active:
+            homing = boot_homing = True
+            home_requester = None
+            print("HOME: going home after boot")
+    if not homing:
+        boot_homing = False
     if pad.quit_requested:  # SDL turns SIGTERM/SIGINT into QUIT
         robot.stop()
         raise SystemExit
@@ -100,7 +112,7 @@ while True:
         sent = robot.last_action
     elif source == 'homing':
         # Never home on a pad that isn't live, nor for a client that has gone quiet
-        live = link.alive(home_requester) if home_requester else pad_state.ready
+        live = link.alive(home_requester) if home_requester else (pad_state.ready or boot_homing)
         if not live:
             if home_requester:
                 homing = False

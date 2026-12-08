@@ -277,3 +277,13 @@ def test_home_brings_the_elbow_back_after_the_spinner():
 def test_no_elbow_lift_when_the_spinner_is_already_home():
     arm = make_arm([-1, -1, 3875, -1, 0], ELBOW_SPINNER_CAL)
     assert arm.home_action() is None
+
+
+def test_ready_to_home_waits_for_every_homed_joint_to_read():
+    # At boot the Mega resets and sends no STATE for a second or two; homing then would
+    # read "no encoder" and stop at once
+    cal = {1: {'zero_raw': 919, 'home': -25.1}, 4: {'zero_raw': 0, 'home': 0}, 0: {'zero_raw': 5}}
+    assert not make_arm([-1, -1, -1, -1, -1], cal).ready_to_home()
+    assert not make_arm([-1, 919, -1, -1, -1], cal).ready_to_home()     # spinner not read yet
+    assert make_arm([-1, 919, -1, -1, 10], cal).ready_to_home()         # base has no home: not needed
+    assert not make_arm([-1, 919, -1, -1, 10], {}).ready_to_home()      # nothing to home

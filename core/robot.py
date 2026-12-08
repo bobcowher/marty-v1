@@ -300,6 +300,13 @@ class Arm():
                 pos[j] = self.raw_to_deg(j, self.encoders[j], cal['zero_raw'])
         return pos
 
+    def ready_to_home(self):
+        """True once every joint with a home has an encoder reading (none before the Mega's
+        first STATE after a reset), and there is at least one such joint."""
+        pos = self.joint_pos()
+        homed = [j for j, cal in self.calibration.items() if 'home' in cal]
+        return bool(homed) and not any(math.isnan(pos[j]) for j in homed)
+
     def home_action(self):
         """Action that moves one joint toward home and opens the gripper, or None once done.
 
