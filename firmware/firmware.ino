@@ -269,9 +269,15 @@ void setVelocity(Motor &m, int speed) {
 }
 
 void updateMotor(Motor &m) {
-  if (m.step_period == 0) return;  // stopped
-
   unsigned long now = micros();
+  if (m.step_period == 0) {  // stopped
+    // Keep the schedule current: after 35.8 min idle a stale next_step_time makes
+    // (long)(now - next_step_time) negative, and the motor ignored commands for up to
+    // another 35.8 min (2026-12-07)
+    m.next_step_time = now;
+    return;
+  }
+
   if ((long)(now - m.next_step_time) >= 0) {  // wrap-safe: micros() wraps every 71.6 min
     // Toggle step pin
     m.step_pin_high = !m.step_pin_high;
