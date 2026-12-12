@@ -29,6 +29,7 @@ FOCUS = 0  # focus_absolute with autofocus off: 0 = far; set by eye for the arm'
 # Manual exposure: with the camera on the wrist, a dark cube filling the frame drove auto exposure
 # to max gain (255) and blew out a third of the desk (2026-12-11). 333 (x100 us) is the longest
 # exposure at 30 fps; gain 100 picked by eye with Robert. Retune if the room's lighting changes.
+# Set at stream start the C920 holds exposure at 312, not 333 (6% darker, same every restart).
 EXPOSURE = 333
 GAIN = 100
 RETRY_S = 2.0
