@@ -68,6 +68,8 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 #cam-roll .readout { fill: var(--amber); font-size: 8px; letter-spacing: .12em; text-anchor: middle; paint-order: stroke; stroke: #05090d; stroke-width: 2.5px; }
 #cam-roll.level .horizon, #cam-roll.level .up, #cam-roll.level .up-text, #cam-roll.level .readout { fill: var(--cyan); stroke-opacity: 1; }
 #cam-roll.level .horizon { stroke: var(--cyan); opacity: .5; }
+#cam-lock { position: absolute; top: 8px; right: 40px; z-index: 2; font-size: 10px; padding: 2px 8px; background: #05090dcc; }
+#cam-lock.on { background: var(--amber); border-color: var(--amber); color: var(--bg); }
 .no-signal { position: relative; font-size: 20px; letter-spacing: .4em; color: var(--white); text-shadow: var(--glow); animation: flicker 4s infinite; }
 .cam-clock { position: absolute; bottom: 8px; right: 12px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
 #camera-panel .label::before { content: "● "; color: var(--red); animation: blink 1.2s steps(2) infinite; }
