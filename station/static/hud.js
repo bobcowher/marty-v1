@@ -680,9 +680,9 @@ const roll = (() => {
   return { svg, g, readout };
 })();
 // LOCK UP: turn the picture back so arm-up stays on top. Display only: recordings stay raw.
-// The whole frame stays visible, so it shrinks as it turns (to 56% at 90° for 16:9).
+// It keeps its size and turns in place (Robert: shrinking felt like it pushed away);
+// what swings past the panel edges is clipped.
 let camLocked = localStorage.getItem('camLocked') === '1';
-let camSize = [640, 360];  // the feed's size, from /api/camera
 function setCamLock(on) {
   camLocked = on;
   localStorage.setItem('camLocked', on ? '1' : '0');
@@ -692,15 +692,6 @@ function setCamLock(on) {
 $('cam-lock').onclick = () => setCamLock(!camLocked);
 setCamLock(camLocked);
 
-function fitRotated(deg) {
-  // Scale that keeps the whole rotated picture inside the panel
-  const panel = $('camera-panel'), W = panel.clientWidth, H = panel.clientHeight;
-  const fit = Math.min(W / camSize[0], H / camSize[1]);
-  const dw = camSize[0] * fit, dh = camSize[1] * fit;
-  const c = Math.abs(Math.cos(rad(deg))), s = Math.abs(Math.sin(rad(deg)));
-  return Math.min(1, 0.96 * Math.min(W / (dw * c + dh * s), H / (dw * s + dh * c)));
-}
-
 function drawRoll() {
   const live = S && S.joint_pos[4] !== null;
   roll.svg.style.visibility = live ? 'visible' : 'hidden';
@@ -709,7 +700,7 @@ function drawRoll() {
   const zero = S.limits[4] ? S.limits[4].home : 0;
   const deg = shown[4] - zero;
   const turn = CAM_ROLL_SIGN * deg;  // arm-up sits at -turn in the raw picture
-  $('camera').style.transform = camLocked ? `rotate(${turn.toFixed(1)}deg) scale(${fitRotated(turn).toFixed(3)})` : '';
+  $('camera').style.transform = camLocked ? `rotate(${turn.toFixed(1)}deg)` : '';
   roll.g.setAttribute('transform', `rotate(${camLocked ? 0 : (-turn).toFixed(1)})`);
   roll.svg.classList.toggle('level', camLocked || Math.abs(deg) < 5);
   roll.readout.textContent = `ROLL ${deg >= 0 ? '+' : '−'}${Math.abs(deg).toFixed(0)}°` + (camLocked ? ' · UP LOCKED' : '');
@@ -743,7 +734,6 @@ async function checkCamera() {
     img.hidden = true;
   }
   $('noise').hidden = $('no-signal').hidden = live;
-  if (live && status.width) camSize = [status.width, status.height];
   $('cam-label').textContent = live ? `CAM 01 · ${status.width}×${status.height} · ${Math.round(status.fps)} FPS` : 'CAM 01';
 }
 $('camera').onerror = () => { $('camera').hidden = true; };  // retried by the next check
