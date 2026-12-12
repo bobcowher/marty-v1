@@ -1,5 +1,7 @@
 import time
 
+import camera.service as service
+
 import zmq
 
 from camera.client import CameraClient
@@ -84,3 +86,38 @@ def test_run_reencodes_each_frame_when_asked():
     rec = Recorder()
     run(fake_source(2), rec, sleep=lambda s: None, max_frames=2, reencode=lambda j: j + b'!')
     assert [f.jpeg for f in rec.frames] == [b'\xff\xd8jpeg0!', b'\xff\xd8jpeg1!']
+
+
+# ---- Fixed camera settings ----
+
+
+def run_settings(monkeypatch):
+    calls = []
+
+    class Done:
+        returncode, stderr = 0, ''
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd[cmd.index('-c') + 1])
+        return Done()
+    monkeypatch.setattr(service.subprocess, 'run', fake_run)
+    service.apply_settings('/dev/video0')
+    return calls
+
+
+def test_exposure_and_gain_are_fixed_after_manual_mode_is_on(monkeypatch):
+    # A dark object filling the frame made auto exposure max out gain and blow out the desk
+    # (2026-12-11); the C920 ignores exposure_time_absolute until auto_exposure is manual
+    calls = run_settings(monkeypatch)
+    manual = next(i for i, c in enumerate(calls) if 'auto_exposure=1' in c)
+    fixed = next(i for i, c in enumerate(calls) if f'exposure_time_absolute={service.EXPOSURE}' in c)
+    assert manual < fixed
+    assert f'gain={service.GAIN}' in calls[fixed]
+    assert (service.EXPOSURE, service.GAIN) == (333, 100)
+
+
+def test_focus_is_still_set_after_autofocus_is_off(monkeypatch):
+    calls = run_settings(monkeypatch)
+    off = next(i for i, c in enumerate(calls) if 'focus_automatic_continuous=0' in c)
+    focus = next(i for i, c in enumerate(calls) if f'focus_absolute={service.FOCUS}' in c)
+    assert focus > off
