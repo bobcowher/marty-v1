@@ -6,6 +6,7 @@ const ELBOW_STRAIGHT_DEG = 141;  // elbow reading if the arm were straight (0 = 
 const DRAW_SIGN = [1, 1, 1, -1, 1];  // flip a joint that draws mirrored vs. the real arm
 const STALE_S = 2;     // no state for this long = link lost
 const SMOOTH_MS = 80;  // easing time constant
+const CAM_ROLL_SIGN = 1;  // flip if the camera's ARM UP marker turns the wrong way as the spinner rotates
 
 const JOINTS = ['BASE', 'SHOULDER', 'ELBOW', 'TILT', 'ROTATE'];
 const ACTIONS = ['BASE', 'SHO', 'ELB', 'TLT', 'ROT', 'GRP'];
@@ -653,9 +654,41 @@ function frame(now) {
   for (let j = 0; j < 5; j++) drawNeedle(j);
   drawSticks(dt);
   drawGripMeter();
+  drawRoll();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// ---- Camera roll ring ----------------------------------------------------------------------
+// The camera rides on the spinner, so the picture turns with it. The ring turns the
+// other way, keeping the chevron on arm-up and the stubs on the arm's horizon.
+const ROLL_R = 80;
+const roll = (() => {
+  const svg = $('cam-roll');
+  const g = el('g', {}, svg);
+  el('circle', { class: 'ring', r: ROLL_R }, g);
+  for (let a = 0; a < 360; a += 30) {
+    if (a % 90 === 0) continue;
+    const p = polar(0, 0, ROLL_R - 3, a), q = polar(0, 0, ROLL_R + 3, a);
+    el('line', { class: 'tick', x1: p[0], y1: p[1], x2: q[0], y2: q[1] }, g);
+  }
+  for (const s of [-1, 1]) el('line', { class: 'horizon', x1: s * (ROLL_R - 14), y1: 0, x2: s * (ROLL_R + 6), y2: 0 }, g);
+  el('path', { class: 'up', d: `M0 ${-ROLL_R - 13} l-5 14 h10 z` }, g);
+  const upText = el('text', { class: 'up-text', x: 0, y: -ROLL_R + 11 }, g);
+  upText.textContent = 'ARM UP';
+  const readout = el('text', { class: 'readout', x: 0, y: 87 }, svg);
+  return { svg, g, readout };
+})();
+function drawRoll() {
+  const live = S && S.joint_pos[4] !== null;
+  roll.svg.style.visibility = live ? 'visible' : 'hidden';
+  if (!live) return;
+  const zero = S.limits[4] ? S.limits[4].home : 0;
+  const deg = shown[4] - zero;
+  roll.g.setAttribute('transform', `rotate(${(-CAM_ROLL_SIGN * deg).toFixed(1)})`);
+  roll.svg.classList.toggle('level', Math.abs(deg) < 5);
+  roll.readout.textContent = `ROLL ${deg >= 0 ? '+' : '−'}${Math.abs(deg).toFixed(0)}°`;
+}
 
 // ---- Camera placeholder ------------------------------------------------------------------
 const noise = $('noise').getContext('2d');

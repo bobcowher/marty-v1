@@ -58,6 +58,16 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 #camera-panel { overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0; }
 #noise { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .18; image-rendering: pixelated; }
 #camera { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+/* Roll ring: the camera spins with the gripper; this keeps pointing at arm-up */
+#cam-roll { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; overflow: visible; }
+#cam-roll .ring { fill: none; stroke: var(--cyan); stroke-width: .6; opacity: .25; stroke-dasharray: 2 4; }
+#cam-roll .tick { stroke: var(--cyan); stroke-width: .8; opacity: .45; }
+#cam-roll .horizon { stroke: var(--amber); stroke-width: 1.6; opacity: .85; }
+#cam-roll .up { fill: var(--amber); opacity: .95; }
+#cam-roll .up-text { fill: var(--amber); font-size: 7px; letter-spacing: .15em; text-anchor: middle; }
+#cam-roll .readout { fill: var(--amber); font-size: 8px; letter-spacing: .12em; text-anchor: middle; paint-order: stroke; stroke: #05090d; stroke-width: 2.5px; }
+#cam-roll.level .horizon, #cam-roll.level .up, #cam-roll.level .up-text, #cam-roll.level .readout { fill: var(--cyan); stroke-opacity: 1; }
+#cam-roll.level .horizon { stroke: var(--cyan); opacity: .5; }
 .no-signal { position: relative; font-size: 20px; letter-spacing: .4em; color: var(--white); text-shadow: var(--glow); animation: flicker 4s infinite; }
 .cam-clock { position: absolute; bottom: 8px; right: 12px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
 #camera-panel .label::before { content: "● "; color: var(--red); animation: blink 1.2s steps(2) infinite; }
