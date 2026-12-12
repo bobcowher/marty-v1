@@ -68,7 +68,6 @@ def linuxpy_source(device, width=WIDTH, height=HEIGHT, fps=FPS):
     def open_source():
         dev = Device(device)
         dev.open()
-        apply_settings(device)
         capture = VideoCapture(dev)
         capture.set_format(width, height, 'MJPG')
         capture.set_fps(fps)
@@ -76,7 +75,11 @@ def linuxpy_source(device, width=WIDTH, height=HEIGHT, fps=FPS):
         def frames():
             try:
                 with capture:
+                    applied = False
                     for f in capture:
+                        if not applied:  # starting the stream resets exposure and gain: set them after
+                            apply_settings(device)
+                            applied = True
                         yield bytes(f.data), f.width, f.height
             finally:
                 dev.close()

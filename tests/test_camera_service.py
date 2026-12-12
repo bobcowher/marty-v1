@@ -121,3 +121,33 @@ def test_focus_is_still_set_after_autofocus_is_off(monkeypatch):
     off = next(i for i, c in enumerate(calls) if 'focus_automatic_continuous=0' in c)
     focus = next(i for i, c in enumerate(calls) if f'focus_absolute={service.FOCUS}' in c)
     assert focus > off
+
+
+def test_settings_are_applied_once_the_stream_is_running(monkeypatch):
+    # Starting the C920's stream resets exposure and gain: settings applied before it
+    # came back as 312 / 255 after a restart (2026-12-11)
+    import sys
+    import types
+    events = []
+
+    class Device:
+        def __init__(self, path): pass
+        def open(self): pass
+        def close(self): pass
+
+    class VideoCapture:
+        def __init__(self, dev): pass
+        def set_format(self, *a): events.append('format')
+        def set_fps(self, fps): pass
+        def __enter__(self): events.append('stream on'); return self
+        def __exit__(self, *a): pass
+        def __iter__(self):
+            for _ in range(3):
+                yield types.SimpleNamespace(data=b'jpeg', width=640, height=360)
+
+    monkeypatch.setitem(sys.modules, 'linuxpy.video.device', types.SimpleNamespace(Device=Device, VideoCapture=VideoCapture))
+    monkeypatch.setattr(service, 'apply_settings', lambda device: events.append('settings'))
+    frames = list(service.linuxpy_source('/dev/video0')())
+    assert len(frames) == 3
+    assert events.count('settings') == 1
+    assert events.index('settings') > events.index('stream on')
