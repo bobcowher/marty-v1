@@ -1,0 +1,13 @@
+[Unit]
+Description=Marty check-in to lab's VLA server (vla_server.checkin): "I'm up, here" every 2 s
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/bot/marty-v1
+ExecStart=/home/bot/miniconda3/envs/marty-v1/bin/python -m vla_server.checkin --lab lab.local:5570
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
