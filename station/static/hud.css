@@ -220,7 +220,7 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
                             border: 1px solid var(--cyan); padding: 1px 4px; }
 #stats-msg { margin-top: 6px; font-size: 13px; min-height: 1em; }
 #stats-msg.error { color: var(--red); }
-#stats-table td.renamable { cursor: text; }
+#stats-table td.renamable { cursor: pointer; }
 #stats-table td.renamable:hover { text-decoration: underline dotted var(--dim); text-underline-offset: 3px; }
 #phrases { margin-top: 10px; border: 1px solid var(--line); padding: 10px; }
 .phrases-head { color: var(--dim); font-size: 10px; letter-spacing: .15em; }

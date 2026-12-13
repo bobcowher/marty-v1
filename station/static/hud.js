@@ -491,8 +491,9 @@ async function refreshStats() {
       if (i === cells.length - 1) td.className = 'last';
       tr.appendChild(td);
     });
-    tr.cells[0].title = 'Double-click to rename this task (all its demos)';
+    tr.cells[0].title = 'Click to record this task · double-click to rename it (all its demos)';
     tr.cells[0].classList.add('renamable');
+    tr.cells[0].onclick = () => { if (!statsEditing) loadTask(k.description); };
     tr.cells[0].ondblclick = () => { if (!statsEditing) editTask(tr.cells[0], k, body.tasks); };
     const n = k.phrases ? k.phrases.train + k.phrases.eval : 0;
     const phr = htmlEl('button', { class: 'stats-edit', title: 'Other ways to say this task (training variety, held-out eval)' }, tr.cells[1]);
@@ -608,6 +609,19 @@ async function sendTask() {
   } catch (e) { lastError = 'dashboard not reachable'; }
   render();
   refreshStats();
+}
+// A past task, clicked in the DATASET panel, becomes the task to record (not mid-demo)
+function loadTask(description) {
+  const task = $('task');
+  if (task.disabled) {
+    $('stats-msg').textContent = !S || !S.session ? 'No recorder connected'
+      : 'Finish or discard the current demo before switching tasks';
+    $('stats-msg').className = 'error';
+    return;
+  }
+  $('stats-msg').textContent = '';
+  task.value = description;
+  sendTask();
 }
 $('task').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('task').blur(); } });
 $('task').addEventListener('blur', sendTask);
