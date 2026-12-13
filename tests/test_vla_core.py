@@ -2,7 +2,9 @@
 
 import pytest
 
-from vla_server.core import GuardedEnv, RunEnded, run_command
+import threading
+
+from vla_server.core import GuardedEnv, RunEnded, VlaServer, run_command
 
 STEP_LIMIT = 50
 
@@ -101,3 +103,170 @@ def test_guarded_env_passes_other_attributes_through():
     with pytest.raises(RunEnded) as e:
         GuardedEnv(env, lambda: 'stopped').step([0] * 6)
     assert e.value.reason == 'stopped' and env.steps == 0
+
+
+# ---- VlaServer ----------------------------------------------------------------------------
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+@pytest.fixture
+def rig():
+    clock, envs = Clock(), []
+
+    def open_env(host):
+        env = FakeEnv()
+        env.host = host
+        envs.append(env)
+        return env
+    server = VlaServer(open_env, clock=clock)
+    return server, clock, envs
+
+
+def checkin(server, host='marty.local'):
+    return server.handle({'kind': 'checkin', 'host': host})
+
+
+def run(server, text='pick up the orange cube'):
+    return server.handle({'kind': 'run', 'text': text, 'source': 'cli'})
+
+
+def finish(server):
+    server.run_thread.join(5)
+    assert not server.run_thread.is_alive()
+
+
+def test_checkin_marks_marty_up_and_opens_env_once(rig):
+    server, clock, envs = rig
+    assert checkin(server) == {'ok': True}
+    clock.t += 2
+    checkin(server)
+    assert len(envs) == 1 and envs[0].host == 'marty.local'
+    assert server.handle({'kind': 'status'})['marty'] == 'up'
+
+
+def test_marty_goes_down_after_6s_without_checkin(rig):
+    server, clock, _ = rig
+    assert server.handle({'kind': 'status'})['marty'] == 'down'   # never checked in
+    checkin(server)
+    clock.t += 6.1
+    assert server.handle({'kind': 'status'})['marty'] == 'down'
+
+
+def test_checkin_after_down_reopens_a_fresh_env(rig):
+    server, clock, envs = rig
+    checkin(server)
+    clock.t += 30                      # marty was switched off, then back on
+    checkin(server)
+    assert len(envs) == 2 and envs[0].closed and not envs[1].closed
+
+
+def test_checkin_without_host_is_refused(rig):
+    server, _, envs = rig
+    assert server.handle({'kind': 'checkin'}) == {'ok': False, 'error': 'bad request'}
+    assert envs == []
+
+
+def test_run_refused_while_loading(rig):
+    server, _, _ = rig
+    checkin(server)
+    assert run(server) == {'ok': False, 'error': 'loading'}
+    assert server.handle({'kind': 'status'})['state'] == 'loading'
+
+
+def test_run_refused_without_marty(rig):
+    server, _, _ = rig
+    server.agent = FakeAgent(stop_after=2)
+    assert run(server) == {'ok': False, 'error': 'no marty'}
+
+
+def test_empty_command_is_refused(rig):
+    server, _, _ = rig
+    server.agent = FakeAgent(stop_after=2)
+    checkin(server)
+    assert run(server, '  ') == {'ok': False, 'error': 'empty command'}
+
+
+def test_run_refused_while_busy_then_done_homes(rig):
+    server, _, envs = rig
+    gate = threading.Event()
+    server.agent = FakeAgent(stop_after=5, gate=gate)
+    checkin(server)
+    assert run(server) == {'ok': True, 'id': 1}
+    status = server.handle({'kind': 'status'})
+    assert status['state'] == 'running' and status['run']['text'] == 'pick up the orange cube'
+    assert run(server, 'something else') == {'ok': False, 'error': 'busy'}
+    gate.set()
+    finish(server)
+    status = server.handle({'kind': 'status'})
+    assert status['state'] == 'idle' and status['run'] is None
+    assert status['last']['result'] == 'done' and status['last']['steps'] == 5
+    assert status['last']['source'] == 'cli' and envs[0].resets == 1
+    assert run(server)['id'] == 2
+
+
+def test_stop_ends_a_run_without_homing(rig):
+    server, _, envs = rig
+    gate = threading.Event()
+    server.agent = FakeAgent(gate=gate)
+    checkin(server)
+    run(server)
+    assert server.handle({'kind': 'stop'}) == {'ok': True}
+    gate.set()
+    finish(server)
+    assert server.handle({'kind': 'status'})['last']['result'] == 'stopped'
+    assert envs[0].resets == 0
+
+
+def test_stop_does_not_carry_over_to_the_next_run(rig):
+    server, _, _ = rig
+    server.agent = FakeAgent(stop_after=3)
+    checkin(server)
+    server.handle({'kind': 'stop'})       # while idle
+    run(server)
+    finish(server)
+    assert server.handle({'kind': 'status'})['last']['result'] == 'done'
+
+
+def test_stop_when_idle_is_ok(rig):
+    server, _, _ = rig
+    assert server.handle({'kind': 'stop'}) == {'ok': True}
+    assert server.handle({'kind': 'stop'}) == {'ok': True}
+
+
+def test_marty_lost_mid_run(rig):
+    server, clock, envs = rig
+    gate = threading.Event()
+    server.agent = FakeAgent(gate=gate)
+    checkin(server)
+    run(server)
+    clock.t += 7                          # check-ins stopped: marty lost power
+    gate.set()
+    finish(server)
+    assert server.handle({'kind': 'status'})['last']['result'] == 'lost marty'
+    assert envs[0].resets == 0
+
+
+def test_a_reboot_mid_run_ends_the_old_run(rig):
+    server, clock, envs = rig
+    gate = threading.Event()
+    server.agent = FakeAgent(gate=gate)
+    checkin(server)
+    run(server)
+    clock.t += 30
+    checkin(server)                       # back up: a fresh env, the old run must not go on
+    gate.set()
+    finish(server)
+    assert server.handle({'kind': 'status'})['last']['result'] == 'lost marty'
+    assert envs[1].steps == 0
+
+
+def test_unknown_kind_is_an_error(rig):
+    server, _, _ = rig
+    assert server.handle({'kind': 'dance'}) == {'ok': False, 'error': 'unknown request'}
+    assert server.handle({}) == {'ok': False, 'error': 'unknown request'}

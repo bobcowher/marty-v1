@@ -3,6 +3,8 @@
 A command runs the policy (marty-v1-vla's Agent.rollout) until it fires done or hits its
 step limit, then homes. STOP, losing marty or a policy error end it where the arm is.
 """
+import threading
+import time
 
 
 class RunEnded(Exception):
@@ -46,3 +48,112 @@ def run_command(agent, env, text, check, on_home=lambda: None):
     on_home()
     env.reset()
     return ('done' if stop_at is not None else 'timeout'), guarded.steps
+
+
+class VlaServer:
+    """Answers inbox requests: checkin, run, stop, status. One command runs at a time.
+
+    open_env(host) opens a MartyEnv to the host marty checked in from; it must not move the
+    arm. The loader sets .agent once the policy is on the GPU (None means loading). marty
+    is up while check-ins keep arriving; after checkin_timeout_s without one it is down,
+    and a run in progress ends 'lost marty'. A check-in after that opens a fresh env.
+    """
+
+    def __init__(self, open_env, clock=time.monotonic, checkin_timeout_s=6.0):
+        self.agent = None
+        self.run_thread = None
+        self._open_env = open_env
+        self._clock = clock
+        self._timeout = checkin_timeout_s
+        self._lock = threading.Lock()
+        self._host = None
+        self._env = None
+        self._generation = 0       # bumped on every fresh env: a run from an older one is lost
+        self._last_checkin = None
+        self._state = 'idle'
+        self._run = None
+        self._last = None
+        self._stop = False
+        self._next_id = 1
+
+    def handle(self, request):
+        kind = request.get('kind')
+        handler = {'checkin': self._checkin, 'run': self._start_run,
+                   'stop': self._stop_run, 'status': self._status}.get(kind)
+        if handler is None:
+            return {'ok': False, 'error': 'unknown request'}
+        with self._lock:
+            return handler(request)
+
+    def _marty_up(self):
+        return self._last_checkin is not None and self._clock() - self._last_checkin <= self._timeout
+
+    def _checkin(self, request):
+        host = request.get('host')
+        if not isinstance(host, str) or not host:
+            return {'ok': False, 'error': 'bad request'}
+        if self._env is None or host != self._host or not self._marty_up():
+            old, running = self._env, self._state != 'idle'
+            if old is not None and not running:
+                old.close()  # a running one is closed by its run when it ends
+            self._env = self._open_env(host)
+            self._host = host
+            self._generation += 1
+            print(f"marty checked in from {host}", flush=True)
+        self._last_checkin = self._clock()
+        return {'ok': True}
+
+    def _start_run(self, request):
+        text = str(request.get('text', '')).strip()
+        if not text:
+            return {'ok': False, 'error': 'empty command'}
+        if self.agent is None:
+            return {'ok': False, 'error': 'loading'}
+        if not self._marty_up():
+            return {'ok': False, 'error': 'no marty'}
+        if self._state != 'idle':
+            return {'ok': False, 'error': 'busy'}
+        self._run = {'id': self._next_id, 'text': text, 'source': str(request.get('source', '')),
+                     'started': time.time(), 'steps': 0, 'result': None}
+        self._next_id += 1
+        self._stop = False
+        self._state = 'running'
+        env, generation = self._env, self._generation
+        self.run_thread = threading.Thread(target=self._run_worker, args=(env, generation),
+                                           daemon=True)
+        self.run_thread.start()
+        return {'ok': True, 'id': self._run['id']}
+
+    def _run_worker(self, env, generation):
+        def check():
+            with self._lock:
+                if self._stop:
+                    return 'stopped'
+                if generation != self._generation or not self._marty_up():
+                    return 'lost marty'
+                return None
+
+        def on_home():
+            with self._lock:
+                self._state = 'homing'
+
+        print(f"RUN {self._run['id']}: {self._run['text']}", flush=True)
+        result, steps = run_command(self.agent, env, self._run['text'], check, on_home)
+        with self._lock:
+            self._run.update(result=result, steps=steps)
+            print(f"RUN {self._run['id']}: {result} after {steps} steps", flush=True)
+            self._last, self._run = self._run, None
+            self._state = 'idle'
+            if env is not self._env:
+                env.close()  # marty rebooted during the run
+
+    def _stop_run(self, request):
+        if self._state != 'idle':
+            self._stop = True
+        return {'ok': True}
+
+    def _status(self, request):
+        return {'ok': True, 'marty': 'up' if self._marty_up() else 'down',
+                'state': 'loading' if self.agent is None else self._state,
+                'run': dict(self._run) if self._run else None,
+                'last': dict(self._last) if self._last else None}
