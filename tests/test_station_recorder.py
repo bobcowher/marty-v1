@@ -330,19 +330,70 @@ def test_idle_drives_the_arm_from_the_pad(rig):
     assert env.steps == []                       # driven, not recorded
 
 
-def test_idle_unready_pad_sends_zeros(rig):
+def test_idle_unready_pad_sends_nothing(rig):
     env, pad, rec, _ = rig
     pad.state = State(left_x=0.9, ready=False)   # sticks not centered yet: no stale input
     rec.tick()
-    assert np.array_equal(env.acts[-1], np.zeros(6))
+    assert env.acts == []
+
+
+def test_idle_pad_at_rest_sends_nothing(rig):
+    # An idle station must not hold the arm: main.py gives control to whichever client
+    # sent an action in the last second, so zeros every loop locked other clients out
+    # (a policy on lab, play.py). Design v2, 2026-12-13.
+    env, pad, rec, _ = rig
+    for _ in range(5):
+        rec.tick()
+    assert env.acts == []
+
+
+def test_letting_go_sends_one_stop_then_nothing(rig):
+    env, pad, rec, _ = rig
+    pad.move(0.5)
+    rec.tick()
+    rec.tick()
+    pad.let_go()
+    for _ in range(5):
+        rec.tick()
+    assert len(env.acts) == 3
+    assert np.array_equal(env.acts[-1], np.zeros(6))   # stops now, not after main.py's hold
+    pad.move(-0.5)                                     # touching the pad drives again
+    rec.tick()
+    assert len(env.acts) == 4 and env.acts[-1][0] != 0
+
+
+def test_unplugging_mid_move_sends_a_stop(rig):
+    env, pad, rec, _ = rig
+    pad.move(0.5)
+    rec.tick()
+    pad.state = State(ready=False)
+    rec.tick()
+    rec.tick()
+    assert len(env.acts) == 2 and np.array_equal(env.acts[-1], np.zeros(6))
+
+
+def test_after_a_demo_the_idle_pad_sends_nothing(rig):
+    env, pad, rec, _ = rig
+    finish(env, pad, rec)
+    press(pad, rec, 'B')
+    rec.tick()
+    sent = len(env.acts)
+    pad.let_go()
+    for _ in range(5):
+        rec.tick()
+    assert len(env.acts) == sent
 
 
 def test_idle_no_gripper_zeroes_the_gripper():
     env, pad = FakeEnv(), FakePad()
     rec = DemoRecorder(env, pad, root='/tmp/unused', no_gripper=True)
+    pad.state = State(left_x=0.5, ready=True, buttons={**State().buttons, 'RT': True})
+    rec.tick()
+    assert env.acts[-1][0] != 0 and env.acts[-1][5] == 0.0
     pad.state = State(ready=True, buttons={**State().buttons, 'RT': True})
     rec.tick()
-    assert env.acts[-1][5] == 0.0
+    rec.tick()
+    assert len(env.acts) == 2   # gripper alone is no motion here: one stop, then nothing
 
 
 def test_review_sends_no_actions(rig):

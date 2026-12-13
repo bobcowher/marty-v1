@@ -10,8 +10,9 @@ Client pad:
     Back    go home; during a demo, discard it
     D-pad   start or end a fumble (its steps stay out of the action loss)
 
-Between demos (idle) the pad drives the arm without recording: the station is the
-controller, with main.py's robot pad still overriding it. Nothing is sent while a
+Between demos (idle) the pad drives the arm without recording, with main.py's robot pad
+still overriding it. A pad at rest sends nothing (one stop when it lets go), so an idle
+station leaves the arm free for another client such as a policy. Nothing is sent while a
 finished demo waits for review; the arm stays where the demo ended.
 
 Every control step is recorded, idle ones included (flagged by the shard); the
@@ -57,6 +58,7 @@ class DemoRecorder:
         self.done_left = 0
         self.ticks = 0
         self._dpad_held = False
+        self._driving = False     # the idle pad's last action moved the arm
 
     def status(self):
         return {'phase': self.mode, 'episode': self.last_episode,
@@ -88,13 +90,26 @@ class DemoRecorder:
                 self.env.send_session('discard')
             return
 
-        self.env.act(self._pad_action(pad_state))  # between demos the pad just drives
+        self._drive(self._pad_action(pad_state))  # between demos the pad just drives
         if phase == 'recording' and session.get('episode', 0) > self.last_episode:
             self._begin(session)
         elif self.pad.pressed('Start') and phase == 'idle':
             self.env.send_session('start')
         elif self.pad.pressed('Back'):
             self.env.request_home()
+
+    def _drive(self, action):
+        """Send the pad's action while it moves, one stop when it stops, then nothing.
+
+        main.py gives the arm to whichever client sent an action in the last second, so an
+        idle station sending zeros would hold it forever and lock out a policy (design v2).
+        """
+        if action.any():
+            self.env.act(action)
+            self._driving = True
+        elif self._driving:
+            self.env.act(action)  # stop now rather than after main.py's hold
+            self._driving = False
 
     def _pad_action(self, pad_state):
         """The pad's action; zeros when it isn't ready (sticks not centered yet, or unplugged)."""
@@ -116,6 +131,7 @@ class DemoRecorder:
                                   marty_commit=state.get('commit', ''), data_commit=self.data_commit,
                                   root=self.root)
         self.link_drops = 0
+        self._driving = False  # the demo's own steps take over sending
         self.mode = 'recording'
         print("Recording. Start again when done, Back to throw it away, d-pad for a fumble.")
 
