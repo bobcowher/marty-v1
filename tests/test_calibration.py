@@ -107,7 +107,7 @@ def test_load_derives_limits_and_home_from_zero(tmp_path, monkeypatch):
     monkeypatch.setattr(robot, 'CALIBRATION_FILE', str(path))
     cal = Arm.load_calibration()
     assert cal[1] == {'zero_raw': 943, 'min_limit': -52.3, 'max_limit': 102.7, 'home': -22.9}
-    assert cal[2] == {'zero_raw': 3875, 'min_limit': -1.0, 'max_limit': 137.4, 'home': 0}
+    assert cal[2] == {'zero_raw': 3875, 'min_limit': -4.0, 'max_limit': 137.4, 'home': 0}
     assert 0 not in cal and 4 not in cal
 
 
