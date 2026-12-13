@@ -12,8 +12,11 @@ def serve(server, sock, stop, poll_ms=100):
         raw = sock.recv()
         try:
             request = json.loads(raw)
-            reply = server.handle(request) if isinstance(request, dict) else None
         except ValueError:
-            reply = None
+            request = None
+        try:
+            reply = server.handle(request) if isinstance(request, dict) else None
+        except Exception as e:  # one bad request must not kill the inbox
+            reply = {'ok': False, 'error': f'server error: {e}'}
         sock.send_json(reply if reply is not None else {'ok': False, 'error': 'bad request'})
     sock.close(linger=0)

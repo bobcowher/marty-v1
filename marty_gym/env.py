@@ -49,16 +49,25 @@ class MartyEnv(gym.Env):
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
+        self.go_home()
+        return self.observe()
+
+    def go_home(self, abort=lambda: None):
+        """Home the arm and wait; None when home. abort() returning a reason stops waiting at
+        once and returns it: without our hellos main.py drops the homing within HOME_ALIVE_S."""
         before = self.backend.homes_completed()
         self.backend.request_home()
         deadline = time.monotonic() + self.home_timeout_s
         while self.backend.homes_completed() <= before:
+            reason = abort()
+            if reason:
+                return reason
             if time.monotonic() > deadline:
                 raise TimeoutError(f"marty didn't finish homing within {self.home_timeout_s} s")
             self.backend.hello()
             time.sleep(HELLO_EVERY_S)
         self._prev = None
-        return self.observe()
+        return None
 
     def act(self, action):
         """Send one action now, without waiting out the control period (teleop between demos)."""

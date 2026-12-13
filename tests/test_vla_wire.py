@@ -51,3 +51,20 @@ def test_request_times_out_cleanly():
         {'ok': False, 'error': 'lab not answering'}
     assert time.monotonic() - t0 < 2
     sock.close(linger=0)
+
+
+def test_an_exception_in_handle_is_answered_and_the_inbox_lives_on():
+    # I1: any exception used to kill the serve thread silently
+    class Exploding(VlaServer):
+        def handle(self, request):
+            if request.get('kind') == 'boom':
+                raise RuntimeError('kaboom')
+            return super().handle(request)
+    port, stop, t = start(Exploding(lambda host: None))
+    try:
+        reply = request(f'127.0.0.1:{port}', {'kind': 'boom'})
+        assert reply == {'ok': False, 'error': 'server error: kaboom'}
+        assert request(f'127.0.0.1:{port}', {'kind': 'status'})['ok']
+    finally:
+        stop.set()
+        t.join(2)

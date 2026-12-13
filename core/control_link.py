@@ -83,8 +83,8 @@ class ControlLink:
 
     def _take_action(self, client, action, now):
         if self.controller is not None and self.controller != client:
-            if now - self._seen[self.controller]['at'] <= CLAIM_S:
-                return  # someone else is driving
+            if now - self._action_at <= CLAIM_S:
+                return  # someone else is driving (its hellos don't count: an idle client lets go)
         self.controller = client
         self._action = np.array(action, dtype=float)
         self._action_at = now

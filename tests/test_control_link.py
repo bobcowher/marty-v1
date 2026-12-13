@@ -131,3 +131,24 @@ def test_client_used_when_nothing_else():
     source, action = arbitrate(None, False, False, CLIENT)
     assert source == 'client' and action is CLIENT
     assert arbitrate(None, False, False, None) == (None, None)
+
+
+def test_hellos_alone_do_not_keep_control(rig):
+    # An idle station keeps saying hello; that must not hold the arm (review C1, 2026-12-13)
+    link, send, now = rig
+    send(action_msg('station', 1, MOVE))
+    for _ in range(3):
+        now[0] += 0.5
+        send(hello_msg('station', 2))
+    send(action_msg('vla', 1, [0, 0.3, 0, 0, 0, 0]))
+    assert link.state()['client'] == 'vla'
+
+
+def test_actions_keep_control_against_another_client(rig):
+    link, send, now = rig
+    send(action_msg('A', 1, MOVE))
+    now[0] += 0.5
+    send(action_msg('A', 2, MOVE))
+    now[0] += 0.9
+    send(action_msg('B', 1, [0, 0.3, 0, 0, 0, 0]))
+    assert link.state()['client'] == 'A'

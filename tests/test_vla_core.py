@@ -13,18 +13,33 @@ class FakeEnv:
     def __init__(self):
         self.steps = self.resets = self.observes = 0
         self.closed = False
+        self.home_error = self.observe_error = None
+        self.frame_age_ms = 50.0
+        self.obs_age_ms = 20.0
 
     def observe(self):
         self.observes += 1
+        if self.observe_error:
+            raise self.observe_error
         return {'frame': None}, {}
 
     def step(self, action):
         self.steps += 1
-        return {'frame': None}, 0.0, False, False, {}
+        return {'frame': None}, 0.0, False, False, {'frame_age_ms': self.frame_age_ms,
+                                                    'obs_age_ms': self.obs_age_ms}
 
     def reset(self):
         self.resets += 1
         return {'frame': None}, {}
+
+    def go_home(self, abort):
+        if self.home_error:
+            raise self.home_error
+        reason = abort()
+        if reason:
+            return reason
+        self.resets += 1
+        return None
 
     def close(self):
         self.closed = True
@@ -270,3 +285,67 @@ def test_unknown_kind_is_an_error(rig):
     server, _, _ = rig
     assert server.handle({'kind': 'dance'}) == {'ok': False, 'error': 'unknown request'}
     assert server.handle({}) == {'ok': False, 'error': 'unknown request'}
+
+
+# ---- review fixes (2026-12-13) -------------------------------------------------------------
+
+def test_failure_while_homing_is_reported_and_the_server_stays_usable(rig):
+    # C2: marty cut while homing used to leave the server 'busy' forever
+    server, _, envs = rig
+    server.agent = FakeAgent(stop_after=2)
+    checkin(server)
+    envs[0].home_error = TimeoutError("marty didn't finish homing within 60 s")
+    run(server)
+    finish(server)
+    status = server.handle({'kind': 'status'})
+    assert status['state'] == 'idle'
+    assert status['last']['result'].startswith('error: ') and 'homing' in status['last']['result']
+    envs[0].home_error = None
+    assert run(server)['ok']
+
+
+def test_failure_at_run_start_is_reported_and_the_server_stays_usable(rig):
+    # C2: no camera frames at run start (observe raises)
+    server, _, envs = rig
+    server.agent = FakeAgent(stop_after=2)
+    checkin(server)
+    envs[0].observe_error = RuntimeError('no frames')
+    run(server)
+    finish(server)
+    status = server.handle({'kind': 'status'})
+    assert status['state'] == 'idle' and status['last']['result'] == 'error: no frames'
+
+
+def test_stop_during_homing_ends_it():
+    # I3: STOP used to say ok and let homing run on for up to 60 s
+    env, homing = FakeEnv(), []
+    result = run_command(FakeAgent(stop_after=2), env, 'x',
+                         check=lambda: 'stopped' if homing else None,  # STOP lands as homing starts
+                         on_home=lambda: homing.append(1))
+    assert result == ('stopped', 2) and env.resets == 0
+
+
+def test_a_frozen_camera_ends_the_run(rig):
+    # I2: a dead camera service left the policy driving on a frozen frame
+    env = FakeEnv()
+    env.frame_age_ms = 1500
+    assert run_command(FakeAgent(), env, 'x', never) == ('lost marty', 1)
+    assert env.resets == 0
+
+
+def test_a_frozen_state_ends_the_run():
+    env = FakeEnv()
+    env.obs_age_ms = 1500
+    assert run_command(FakeAgent(), env, 'x', never) == ('lost marty', 1)
+
+
+def test_a_check_in_that_cannot_open_an_env_is_refused(rig):
+    # I1: open_env raising (e.g. a malformed host) must not escape handle()
+    server, _, _ = rig
+
+    def broken(host):
+        raise RuntimeError('Invalid argument')
+    server._open_env = broken
+    reply = server.handle({'kind': 'checkin', 'host': 'not a host'})
+    assert reply['ok'] is False and 'Invalid argument' in reply['error']
+    assert server.handle({'kind': 'status'})['marty'] == 'down'

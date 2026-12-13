@@ -6,6 +6,8 @@ step limit, then homes. STOP, losing marty or a policy error end it where the ar
 import threading
 import time
 
+STALE_MS = 1000  # a frame or state this old means marty's camera or main.py stopped: end the run
+
 
 class RunEnded(Exception):
     """Raised from inside the policy's loop to end a run: .reason is the run's result."""
@@ -29,6 +31,9 @@ class GuardedEnv:
             raise RunEnded(reason)
         out = self._env.step(action)
         self.steps += 1
+        info = out[4]
+        if max(info.get('frame_age_ms', 0), info.get('obs_age_ms', 0)) > STALE_MS:
+            raise RunEnded('lost marty')  # don't drive on a frozen picture or state
         return out
 
     def __getattr__(self, name):
@@ -36,18 +41,23 @@ class GuardedEnv:
 
 
 def run_command(agent, env, text, check, on_home=lambda: None):
-    """Run one command; returns (result, steps). Homes only after done or timeout."""
+    """Run one command; returns (result, steps). Never raises.
+
+    Homes after done or timeout; check() can end the homing too (STOP, lost marty)."""
     guarded = GuardedEnv(env, check)
-    obs, _ = env.observe()
     try:
+        obs, _ = env.observe()
         _, stop_at = agent.rollout(guarded, obs, text)
     except RunEnded as e:
         return e.reason, guarded.steps
-    except Exception as e:  # a policy failure must not take the server down
+    except Exception as e:  # no frames, a policy failure: must not take the server down
         return f'error: {e}', guarded.steps
     on_home()
-    env.reset()
-    return ('done' if stop_at is not None else 'timeout'), guarded.steps
+    try:
+        reason = env.go_home(check)
+    except Exception as e:  # e.g. marty cut mid-homing: the wait times out
+        return f'error: homing: {e}', guarded.steps
+    return reason or ('done' if stop_at is not None else 'timeout'), guarded.steps
 
 
 class VlaServer:
@@ -93,10 +103,13 @@ class VlaServer:
         if not isinstance(host, str) or not host:
             return {'ok': False, 'error': 'bad request'}
         if self._env is None or host != self._host or not self._marty_up():
-            old, running = self._env, self._state != 'idle'
-            if old is not None and not running:
-                old.close()  # a running one is closed by its run when it ends
-            self._env = self._open_env(host)
+            try:
+                env = self._open_env(host)
+            except Exception as e:  # a malformed host must not take the inbox down
+                return {'ok': False, 'error': f'cannot reach {host}: {e}'}
+            if self._env is not None and self._state == 'idle':
+                self._env.close()  # a running one is closed by its run when it ends
+            self._env = env
             self._host = host
             self._generation += 1
             print(f"marty checked in from {host}", flush=True)
@@ -138,7 +151,7 @@ class VlaServer:
                 self._state = 'homing'
 
         print(f"RUN {self._run['id']}: {self._run['text']}", flush=True)
-        result, steps = run_command(self.agent, env, self._run['text'], check, on_home)
+        result, steps = run_command(self.agent, env, self._run['text'], check, on_home)  # never raises
         with self._lock:
             self._run.update(result=result, steps=steps)
             print(f"RUN {self._run['id']}: {result} after {steps} steps", flush=True)
