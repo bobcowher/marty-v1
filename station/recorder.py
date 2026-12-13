@@ -167,6 +167,9 @@ class DemoRecorder:
             elif self.done_left <= 0:
                 self.env.send_session('held')  # no homing here: the arm stays where the demo ended
                 self.mode = 'review'
+                # Only a press made during review keeps or discards: the pad latches presses
+                # until asked, and one from the demo or done hold ended review on the spot.
+                self.pad.clear_presses()
                 print("Right face button to keep, left to discard (8BitDo: A / Y; Xbox: B / X), "
                       "or KEEP / DISCARD on the dashboard.")
 

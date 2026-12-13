@@ -189,6 +189,29 @@ def test_keep_saves_and_discard_drops(rig):
     assert pad.buzzes[-1] == 2
 
 
+@pytest.mark.parametrize('button', ['B', 'X'])
+def test_a_press_made_before_review_does_not_keep_or_discard(rig, button):
+    # The pad latches presses until asked; a keep/discard press during the demo or the
+    # done hold used to fire the moment review began (Robert 2026-12-13: no chance to review)
+    env, pad, rec, tmp = rig
+    start_demo(env, pad, rec)
+    pad.move()
+    pad.presses.add(button)             # pressed mid-demo, never asked about
+    rec.tick()
+    press(pad, rec, 'Start')            # done
+    pad.presses.add(button)             # and again during the done hold
+    for _ in range(21):
+        rec.tick()
+    assert env.session['phase'] == 'review'
+    for _ in range(5):
+        rec.tick()
+    assert env.session['phase'] == 'review'
+    assert env.sessions()[-1] == 'held'
+    press(pad, rec, 'B')                # a press during review still keeps
+    rec.tick()
+    assert len(glob.glob(f"{tmp}/**/*.npz", recursive=True)) == 1
+
+
 def test_dashboard_keep_works_too(rig):
     env, pad, rec, tmp = rig
     finish(env, pad, rec)
