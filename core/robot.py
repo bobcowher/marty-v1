@@ -33,7 +33,7 @@ ACTION_SIGN = [-1, -1, 1, 1, 1]
 JOINT_RANGES = {
     0: (-90.0, 90.0, 0.0),      # base: 0 = arm straight
     1: (-52.3, 102.7, -22.9),   # shoulder: 0 = vertical
-    2: (-5.8, 137.4, 0.0),      # elbow: 0 = at rest
+    2: (-1.0, 137.4, 0.0),      # elbow: 0 = at rest (was -5.8; went too far down, 2026-12-13)
     3: (-90.0, 90.0, -51.9),    # tilt: 0 = straight, no tilt
     4: (-90.0, 90.0, 0.0),      # spinner: 0 = straight
 }
