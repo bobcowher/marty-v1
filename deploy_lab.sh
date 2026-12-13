@@ -1,6 +1,8 @@
 #!/bin/bash
-# Set up the VLA server on lab (v2 design, docs/architecture). Lab is managed with Robert's
-# Ansible project: this script is the reference for what that needs, and works standalone.
+# Set up the VLA server on lab (v2 design, docs/architecture). Lab is managed by Robert's
+# separate Ansible project: this script is the reference for what that needs. It only
+# touches lab's checkout, the marty-vla-server env and the user unit; system settings
+# (firewall, linger) are the Ansible project's and are only checked here.
 #
 #   ./deploy_lab.sh          push this branch, update lab's checkout, env and service, restart it
 #
@@ -10,8 +12,9 @@
 #   - conda env marty-vla-server: marty-v1-vla's requirements.txt, then marty-v1 installed
 #     editable over the marty-gym it pins. Separate from training's env on purpose.
 #   - ~/marty-vla/policy.pth: link the checkpoint to serve (e.g. from a Beekeeper run)
-#   - port 5570/tcp open to the LAN (ufw is active on lab)
-#   - user unit marty-vla.service, enabled, with linger so it starts at boot without a login
+#   - port 5570/tcp open to the LAN (ufw is active on lab)           [Ansible]
+#   - linger for the user, so the unit starts at boot without a login [Ansible]
+#   - user unit marty-vla.service, enabled
 #   - the RTX 3060 as the inference card; the server refuses to start on any other
 set -e
 
@@ -38,8 +41,7 @@ pip install -q -e ~/pythonprojects/marty-v1
 mkdir -p ~/marty-vla ~/.config/systemd/user
 [ -e ~/marty-vla/policy.pth ] || echo "WARNING: link a checkpoint to ~/marty-vla/policy.pth before the service can load"
 
-sudo ufw allow from 192.168.1.0/24 to any port 5570 proto tcp comment 'marty VLA inbox' >/dev/null
-sudo loginctl enable-linger "$USER"
+[ "$(loginctl show-user "$USER" -p Linger --value)" = yes ] || echo "WARNING: no linger for $USER: the service won't start at boot (Ansible)"
 
 cp marty-vla.service ~/.config/systemd/user/
 systemctl --user daemon-reload
