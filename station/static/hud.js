@@ -494,6 +494,10 @@ async function refreshStats() {
     const edit = htmlEl('button', { class: 'stats-edit', title: 'Rename this task (all its demos)' }, tr.cells[1]);
     edit.textContent = 'EDIT';
     edit.onclick = () => editTask(tr.cells[0], k, body.tasks);
+    const n = k.phrases ? k.phrases.train + k.phrases.eval : 0;
+    const phr = htmlEl('button', { class: 'stats-edit', title: 'Other ways to say this task (training variety, held-out eval)' }, tr.cells[1]);
+    phr.textContent = n ? `PHRASES ${n}` : 'PHRASES';
+    phr.onclick = () => openPhrases(k);
     tr.title = k.task;
     return tr;
   });
@@ -552,6 +556,46 @@ async function renameTask(k, text, tasks) {
     : `Rename failed: ${reply.error}`;
   $('stats-msg').className = reply.ok ? 'dim' : 'error';
 }
+
+// ---- Phrases: other ways to say a task (dataset/<task>/phrases.json) ----------------------
+let phrasesTask = null;
+const lines = text => text.split('\n').map(l => l.trim()).filter(Boolean);
+async function openPhrases(k) {
+  let reply;
+  try { reply = await (await fetch('/api/phrases/' + encodeURIComponent(k.task))).json(); }
+  catch (e) { reply = { ok: false, error: 'station not responding' }; }
+  if (!reply.ok) { $('stats-msg').textContent = `Phrases: ${reply.error}`; $('stats-msg').className = 'error'; return; }
+  statsEditing = true;  // hold the table still while the editor is open
+  phrasesTask = k;
+  $('phrases-task').textContent = k.description;
+  $('phrases-train').value = reply.train.join('\n');
+  $('phrases-eval').value = reply.eval.join('\n');
+  $('phrases-msg').textContent = '';
+  $('phrases').hidden = false;
+  $('phrases-train').focus();
+}
+function closePhrases() {
+  $('phrases').hidden = true;
+  phrasesTask = null;
+  statsEditing = false;
+  refreshStats();
+}
+$('phrases-cancel').onclick = closePhrases;
+$('phrases-save').onclick = async () => {
+  const k = phrasesTask;
+  if (!k) return;
+  const train = lines($('phrases-train').value), evals = lines($('phrases-eval').value);
+  let reply;
+  try {
+    const r = await fetch('/api/phrases/' + encodeURIComponent(k.task), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ train, eval: evals }) });
+    reply = await r.json();
+  } catch (e) { reply = { ok: false, error: 'station not responding' }; }
+  if (!reply.ok) { $('phrases-msg').textContent = reply.error; return; }  // stay open to fix it
+  closePhrases();
+  $('stats-msg').textContent = `"${k.description}": ${train.length} training, ${evals.length} held-out phrase${evals.length === 1 ? '' : 's'} saved`;
+  $('stats-msg').className = 'dim';
+};
 
 async function sendTask() {
   const task = $('task');

@@ -68,3 +68,22 @@ def test_station_refuses_to_rename_during_a_demo(tmp_path):
     r = app.test_client().post('/api/rename_task', json={'task': 'pick_up_the_purple_cube', 'description': 'X'})
     assert r.status_code == 409 and 'demo' in r.get_json()['error']
     assert (tmp_path / 'pick_up_the_purple_cube').is_dir()
+
+
+def test_station_phrases_live_in_the_task_folder(tmp_path):
+    from marty_v1_data.phrases import read_phrases
+    save_shard(tmp_path, "Pick up the cup")
+    app, _ = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    client = app.test_client()
+    r = client.post('/api/phrases/pick_up_the_cup', json={'train': ["Grab the cup"], 'eval': []})
+    assert r.status_code == 200
+    assert read_phrases(str(tmp_path / 'pick_up_the_cup')) == {'train': ["Grab the cup"], 'eval': []}
+    assert client.get('/api/phrases/pick_up_the_cup').get_json()['train'] == ["Grab the cup"]
+
+
+def test_station_refuses_phrases_for_a_task_that_is_not_there(tmp_path):
+    app, _ = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    client = app.test_client()
+    assert client.get('/api/phrases/nope').status_code == 400
+    assert client.post('/api/phrases/..', json={'train': [], 'eval': []}).status_code in (400, 404)
+    assert not (tmp_path / 'nope').exists()

@@ -324,3 +324,33 @@ def test_rename_task_refusals_come_back_as_errors(error, status):
 def test_rename_task_needs_both_fields():
     _, client = app_with(rename=lambda t, d: pytest.fail("called"))
     assert client.post('/api/rename_task', json={'task': 'x'}).status_code == 400
+
+
+def test_phrases_are_read_and_written_per_task():
+    stored = {}
+
+    def get_phrases(task):
+        return stored.get(task, {'train': [], 'eval': []})
+
+    def set_phrases(task, train, eval_):
+        stored[task] = {'train': train, 'eval': eval_}
+    _, client = app_with(get_phrases=get_phrases, set_phrases=set_phrases)
+    r = client.post('/api/phrases/pick_up_the_cup', json={'train': ["Grab the cup"], 'eval': ["Lift the cup"]})
+    assert r.status_code == 200 and r.get_json()['ok']
+    assert client.get('/api/phrases/pick_up_the_cup').get_json() == {
+        'ok': True, 'task': 'pick_up_the_cup', 'train': ["Grab the cup"], 'eval': ["Lift the cup"]}
+
+
+def test_phrase_refusals_come_back_as_400():
+    def refuse(*a):
+        raise ValueError("in both TRAIN and EVAL: Grab it")
+    _, client = app_with(get_phrases=refuse, set_phrases=refuse)
+    r = client.post('/api/phrases/cup', json={'train': ["Grab it"], 'eval': ["Grab it"]})
+    assert r.status_code == 400 and 'Grab it' in r.get_json()['error']
+    assert client.get('/api/phrases/cup').status_code == 400
+
+
+def test_phrases_need_two_lists_of_text():
+    _, client = app_with(get_phrases=lambda t: {}, set_phrases=lambda *a: None)
+    assert client.post('/api/phrases/cup', json={'train': "Grab it"}).status_code == 400
+    assert client.post('/api/phrases/cup', json={'train': [1], 'eval': []}).status_code == 400

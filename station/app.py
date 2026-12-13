@@ -26,11 +26,13 @@ NOT_RESPONDING = 'main.py not responding'
 
 def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0,
                stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []},
-               rename=None):
+               rename=None, get_phrases=None, set_phrases=None):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
     stats(): the dataset summary (marty_v1_data.stats.summarize of the recording root).
     rename(task, description): relabel a task folder's demos (marty_v1_data.rename.rename_task);
     raises ValueError for bad input, FileExistsError / RuntimeError when it can't now.
+    get_phrases(task) -> {'train', 'eval'} and set_phrases(task, train, eval): a task's extra
+    phrases (marty_v1_data.phrases); both raise ValueError for a bad task or phrase list.
     video_min_gap_s caps /video (0 = every frame; worth 0.1 when the station runs on marty)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
@@ -81,6 +83,29 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         except (FileExistsError, RuntimeError) as e:
             return jsonify({'ok': False, 'error': str(e)}), 409
         return jsonify({'ok': True, **result})
+
+    @app.get('/api/phrases/<task>')
+    def phrases_get(task):
+        if get_phrases is None:
+            return jsonify({'ok': False, 'error': 'phrases are not available'}), 400
+        try:
+            phrases = get_phrases(task)
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        return jsonify({'ok': True, 'task': task, 'train': phrases['train'], 'eval': phrases['eval']})
+
+    @app.post('/api/phrases/<task>')
+    def phrases_set(task):
+        body = request.get_json(silent=True) or {}
+        train, eval_ = body.get('train'), body.get('eval')
+        lists = all(isinstance(x, list) and all(isinstance(p, str) for p in x) for x in (train, eval_))
+        if set_phrases is None or not lists:
+            return jsonify({'ok': False, 'error': 'train and eval must be lists of phrases'}), 400
+        try:
+            set_phrases(task, train, eval_)
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        return jsonify({'ok': True})
 
     @app.get('/api/stream')
     def stream():

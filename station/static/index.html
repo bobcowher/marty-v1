@@ -78,6 +78,17 @@
         </table>
         <div id="stats-empty" class="dim">No demos yet.</div>
         <div id="stats-msg" class="dim"></div>
+        <div id="phrases" hidden>
+          <div class="phrases-head">PHRASES <span id="phrases-task"></span></div>
+          <div class="phrases-cols">
+            <label>TRAIN <span class="dim">· one per line · the description above always trains</span>
+              <textarea id="phrases-train" rows="7" spellcheck="true"></textarea></label>
+            <label>EVAL <span class="dim">· held out of training</span>
+              <textarea id="phrases-eval" rows="7" spellcheck="true"></textarea></label>
+          </div>
+          <div class="phrases-actions"><button id="phrases-save">SAVE</button> <button id="phrases-cancel">CANCEL</button>
+            <span id="phrases-msg"></span></div>
+        </div>
       </div>
       <div class="pad-help">
         <div class="label-inline">CLIENT PAD</div>
