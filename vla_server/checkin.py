@@ -37,10 +37,9 @@ def checkin_loop(lab, host, send=request, sleep=time.sleep, every_s=EVERY_S, rou
     while rounds is None or n < rounds:
         try:
             me = host or address(lab)
-        except OSError as e:  # lab's name doesn't resolve yet, or no network
-            me, reply = None, {'ok': False, 'error': f'no route to lab ({e})'}
-        if me is not None:
             reply = send(lab, {'kind': 'checkin', 'host': me}, timeout_s=every_s)
+        except OSError as e:  # lab's name doesn't resolve yet, or no network
+            reply = {'ok': False, 'error': f'no route to lab ({e})'}
         ok = bool(reply.get('ok'))
         if ok != reached:
             log(f"check-in: lab {lab} reached as {me}" if ok

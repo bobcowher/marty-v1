@@ -27,6 +27,21 @@ RATE_WINDOW = 30     # frame arrivals used for frame_rate()
 NOT_RESPONDING = {'ok': False, 'error': 'main.py not responding'}
 
 
+def zmq_request(addr, msg, timeout_s, timeout_reply):
+    """One JSON request to a REP socket at addr; its reply, or a copy of timeout_reply.
+    A fresh REQ socket each call: thread-safe, and a missed reply can't wedge it."""
+    s = zmq.Context.instance().socket(zmq.REQ)
+    s.setsockopt(zmq.LINGER, 0)
+    try:
+        s.connect(addr)
+        s.send_json(msg)
+        if s.poll(int(timeout_s * 1000)):
+            return s.recv_json()
+        return dict(timeout_reply)
+    finally:
+        s.close(0)
+
+
 @dataclass
 class Observation:
     joint_pos: np.ndarray   # (6,) float32: five joints in degrees, gripper 0 open .. 1 closed; NaN unknown
@@ -156,18 +171,8 @@ class Marty:
             return self._state, self._state_seq
 
     def command(self, cmd, timeout_s=1.0):
-        """One command to main.py's REP; its reply, or NOT_RESPONDING after timeout_s.
-        A fresh REQ socket each call: thread-safe, and a missed reply can't wedge it."""
-        s = zmq.Context.instance().socket(zmq.REQ)
-        s.setsockopt(zmq.LINGER, 0)
-        try:
-            s.connect(self._command_addr)
-            s.send_json(cmd)
-            if s.poll(int(timeout_s * 1000)):
-                return s.recv_json()
-            return dict(NOT_RESPONDING)
-        finally:
-            s.close(0)
+        """One command to main.py's REP; its reply, or NOT_RESPONDING after timeout_s."""
+        return zmq_request(self._command_addr, cmd, timeout_s, NOT_RESPONDING)
 
     def _send(self, msg):
         try:

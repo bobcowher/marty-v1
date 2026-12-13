@@ -104,12 +104,9 @@ class DemoRecorder:
         main.py gives the arm to whichever client sent an action in the last second, so an
         idle station sending zeros would hold it forever and lock out a policy (design v2).
         """
-        if action.any():
+        if action.any() or self._driving:  # a zero right after moving stops it now
             self.env.act(action)
-            self._driving = True
-        elif self._driving:
-            self.env.act(action)  # stop now rather than after main.py's hold
-            self._driving = False
+        self._driving = bool(action.any())
 
     def _pad_action(self, pad_state):
         """The pad's action; zeros when it isn't ready (sticks not centered yet, or unplugged)."""

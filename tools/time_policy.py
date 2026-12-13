@@ -18,15 +18,17 @@ import numpy as np
 from vla_server.gpu import check_gpu, use_gpu
 
 
-def frames(shard_path, n):
+def load(shard_path, n):
+    """(n observations spread over the shard, its task text, its control rate in Hz)."""
     from PIL import Image
     d = np.load(shard_path, allow_pickle=True)
-    jpeg, offs = d['camera_jpeg'], d['camera_jpeg_offsets']
-    picks = np.linspace(0, len(offs) - 2, n).astype(int)
-    for i in picks:
+    jpeg, offs = d['camera_jpeg'], d['camera_jpeg_offsets']  # each read once: npz members re-read
+    pos, vel = d['joint_pos'], d['joint_vel']
+    obs = []
+    for i in np.linspace(0, len(offs) - 2, n).astype(int):
         img = np.asarray(Image.open(io.BytesIO(jpeg[offs[i]:offs[i + 1]].tobytes())).convert('RGB'))
-        yield ({'camera_scene': img, 'joint_pos': d['joint_pos'][i], 'joint_vel': d['joint_vel'][i]},
-               str(d['task_description']), float(d['control_hz']))
+        obs.append({'camera_scene': img, 'joint_pos': pos[i], 'joint_vel': vel[i]})
+    return obs, str(d['task_description']), float(d['control_hz'])
 
 
 def main(argv=None):
@@ -41,21 +43,20 @@ def main(argv=None):
     use_gpu(args.gpu)
     from vla_server.__main__ import load_agent
     shard = args.shard or max(glob.glob('/data/datasets/marty-v1/*/shard_*.npz'), key=os.path.getmtime)
-    obs = list(frames(shard, args.n + 3))
+    obs, prompt, hz = load(shard, args.n + 3)
     agent = load_agent(args.vla_repo, args.checkpoint)
     card = check_gpu(args.gpu)
     agent.reset_policy()
     agent.vlm.model.eval()
 
     times = []
-    for k, (o, prompt, _) in enumerate(obs):
+    for k, o in enumerate(obs):
         agent.action_queue = []
         t0 = time.perf_counter()
         agent.get_action(o, prompt)
         if k >= 3:  # the first calls warm up kernels
             times.append((time.perf_counter() - t0) * 1000)
 
-    hz = obs[0][2]
     period = 1000 / hz
     med, p95 = np.median(times), np.percentile(times, 95)
     print(f"card: {card}")

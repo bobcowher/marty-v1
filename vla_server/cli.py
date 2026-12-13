@@ -2,25 +2,15 @@
 import argparse
 import json
 
-import zmq
-
+from marty_client.marty import zmq_request
 from marty_gym.protocol import INBOX_PORT
 
 DEFAULT_LAB = f'lab.local:{INBOX_PORT}'
 
 
 def request(lab, msg, timeout_s=2.0):
-    """One request on a fresh socket; a server that doesn't answer in time is reported, not waited on."""
-    sock = zmq.Context.instance().socket(zmq.REQ)
-    sock.setsockopt(zmq.LINGER, 0)
-    try:
-        sock.connect(f'tcp://{lab}')
-        sock.send_json(msg)
-        if not sock.poll(int(timeout_s * 1000)):
-            return {'ok': False, 'error': 'lab not answering'}
-        return sock.recv_json()
-    finally:
-        sock.close()
+    """One request to lab ("host:port"); a server that doesn't answer in time is reported, not waited on."""
+    return zmq_request(f'tcp://{lab}', msg, timeout_s, {'ok': False, 'error': 'lab not answering'})
 
 
 def main(argv=None):

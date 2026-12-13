@@ -5,8 +5,11 @@ step limit, then homes. STOP, losing marty or a policy error end it where the ar
 """
 import threading
 import time
+import traceback
 
-STALE_MS = 1000  # a frame or state this old means marty's camera or main.py stopped: end the run
+# A frame or state this old means marty's camera or main.py stopped: end the run. Not
+# MartyEnv's link_ok, which is also false whenever marty's own pad overrides the arm.
+STALE_MS = 1000
 
 
 class RunEnded(Exception):
@@ -32,7 +35,7 @@ class GuardedEnv:
         out = self._env.step(action)
         self.steps += 1
         info = out[4]
-        if max(info.get('frame_age_ms', 0), info.get('obs_age_ms', 0)) > STALE_MS:
+        if max(info['frame_age_ms'], info['obs_age_ms']) > STALE_MS:
             raise RunEnded('lost marty')  # don't drive on a frozen picture or state
         return out
 
@@ -51,6 +54,7 @@ def run_command(agent, env, text, check, on_home=lambda: None):
     except RunEnded as e:
         return e.reason, guarded.steps
     except Exception as e:  # no frames, a policy failure: must not take the server down
+        traceback.print_exc()
         return f'error: {e}', guarded.steps
     on_home()
     try:
@@ -77,13 +81,12 @@ class VlaServer:
         self._timeout = checkin_timeout_s
         self._lock = threading.Lock()
         self._host = None
-        self._env = None
-        self._generation = 0       # bumped on every fresh env: a run from an older one is lost
-        self._last_checkin = None
-        self._state = 'idle'
-        self._run = None
-        self._last = None
+        self._env = None             # replaced on every fresh check-in: a run on an older one is lost
+        self._last_checkin = float('-inf')
+        self._run = None             # the run in progress
+        self._homing = False
         self._stop = False
+        self._last = None
         self._next_id = 1
 
     def handle(self, request):
@@ -96,22 +99,20 @@ class VlaServer:
             return handler(request)
 
     def _marty_up(self):
-        return self._last_checkin is not None and self._clock() - self._last_checkin <= self._timeout
+        return self._clock() - self._last_checkin <= self._timeout
 
     def _checkin(self, request):
         host = request.get('host')
         if not isinstance(host, str) or not host:
             return {'ok': False, 'error': 'bad request'}
-        if self._env is None or host != self._host or not self._marty_up():
+        if host != self._host or not self._marty_up():
             try:
                 env = self._open_env(host)
             except Exception as e:  # a malformed host must not take the inbox down
                 return {'ok': False, 'error': f'cannot reach {host}: {e}'}
-            if self._env is not None and self._state == 'idle':
+            if self._env is not None and self._run is None:
                 self._env.close()  # a running one is closed by its run when it ends
-            self._env = env
-            self._host = host
-            self._generation += 1
+            self._env, self._host = env, host
             print(f"marty checked in from {host}", flush=True)
         self._last_checkin = self._clock()
         return {'ok': True}
@@ -124,49 +125,45 @@ class VlaServer:
             return {'ok': False, 'error': 'loading'}
         if not self._marty_up():
             return {'ok': False, 'error': 'no marty'}
-        if self._state != 'idle':
+        if self._run is not None:
             return {'ok': False, 'error': 'busy'}
         self._run = {'id': self._next_id, 'text': text, 'source': str(request.get('source', '')),
                      'started': time.time(), 'steps': 0, 'result': None}
         self._next_id += 1
         self._stop = False
-        self._state = 'running'
-        env, generation = self._env, self._generation
-        self.run_thread = threading.Thread(target=self._run_worker, args=(env, generation),
-                                           daemon=True)
+        self.run_thread = threading.Thread(target=self._run_worker, args=(self._env,), daemon=True)
         self.run_thread.start()
         return {'ok': True, 'id': self._run['id']}
 
-    def _run_worker(self, env, generation):
+    def _run_worker(self, env):
         def check():
             with self._lock:
                 if self._stop:
                     return 'stopped'
-                if generation != self._generation or not self._marty_up():
+                if env is not self._env or not self._marty_up():
                     return 'lost marty'
                 return None
 
         def on_home():
             with self._lock:
-                self._state = 'homing'
+                self._homing = True
 
         print(f"RUN {self._run['id']}: {self._run['text']}", flush=True)
         result, steps = run_command(self.agent, env, self._run['text'], check, on_home)  # never raises
         with self._lock:
             self._run.update(result=result, steps=steps)
             print(f"RUN {self._run['id']}: {result} after {steps} steps", flush=True)
-            self._last, self._run = self._run, None
-            self._state = 'idle'
+            self._last, self._run, self._homing = self._run, None, False
             if env is not self._env:
                 env.close()  # marty rebooted during the run
 
     def _stop_run(self, request):
-        if self._state != 'idle':
-            self._stop = True
+        self._stop = True  # cleared when the next run starts
         return {'ok': True}
 
     def _status(self, request):
-        return {'ok': True, 'marty': 'up' if self._marty_up() else 'down',
-                'state': 'loading' if self.agent is None else self._state,
+        state = ('loading' if self.agent is None else 'idle' if self._run is None
+                 else 'homing' if self._homing else 'running')
+        return {'ok': True, 'marty': 'up' if self._marty_up() else 'down', 'state': state,
                 'run': dict(self._run) if self._run else None,
                 'last': dict(self._last) if self._last else None}
