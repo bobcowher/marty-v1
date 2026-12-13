@@ -479,7 +479,8 @@ async function refreshStats() {
   if (seq !== statsSeq) return;  // a newer request was sent while this one was in flight
   const t = body.total;
   $('stats-total').textContent = `${t.demos} DEMOS · ${t.today} TODAY · ${fmtMin(t.seconds)} MIN · ${fmtSize(t.bytes)}`;
-  const rows = body.tasks.map(k => {
+  const byDemos = [...body.tasks].sort((a, b) => b.demos - a.demos || a.description.localeCompare(b.description));
+  const rows = byDemos.map(k => {  // most demos first
     const tr = document.createElement('tr');
     if (k.task === body.current) tr.className = 'current';
     const cells = [k.description, '', k.demos, k.today, fmtMin(k.seconds), `${k.mean_seconds.toFixed(0)}s`,
