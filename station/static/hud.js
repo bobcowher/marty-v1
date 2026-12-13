@@ -491,14 +491,13 @@ async function refreshStats() {
       if (i === cells.length - 1) td.className = 'last';
       tr.appendChild(td);
     });
-    const edit = htmlEl('button', { class: 'stats-edit', title: 'Rename this task (all its demos)' }, tr.cells[1]);
-    edit.textContent = 'EDIT';
-    edit.onclick = () => editTask(tr.cells[0], k, body.tasks);
+    tr.cells[0].title = 'Double-click to rename this task (all its demos)';
+    tr.cells[0].classList.add('renamable');
+    tr.cells[0].ondblclick = () => { if (!statsEditing) editTask(tr.cells[0], k, body.tasks); };
     const n = k.phrases ? k.phrases.train + k.phrases.eval : 0;
     const phr = htmlEl('button', { class: 'stats-edit', title: 'Other ways to say this task (training variety, held-out eval)' }, tr.cells[1]);
     phr.textContent = n ? `PHRASES ${n}` : 'PHRASES';
     phr.onclick = () => openPhrases(k);
-    tr.title = k.task;
     return tr;
   });
   $('stats-table').tBodies[0].replaceChildren(...rows);
