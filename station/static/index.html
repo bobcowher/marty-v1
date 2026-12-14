@@ -13,7 +13,7 @@
 
 <header class="panel">
   <div class="brand">MARTY <span class="dim">v1</span> <span class="sep">▸</span> <span id="link">CONNECTING</span></div>
-  <nav class="tabs"><button id="tab-hud" class="tab active">HUD</button><button id="tab-record" class="tab">RECORD</button></nav>
+  <nav class="tabs"><button id="tab-hud" class="tab active">HUD</button><button id="tab-record" class="tab">RECORD</button><button id="tab-run" class="tab">RUN</button></nav>
   <div class="mode">MODE <b id="mode">—</b></div>
   <div class="padstat"><span id="pad-dot" class="dot"></span> <span id="pad-name">NO PAD</span></div>
   <div class="rate"><span id="rate">0</span> Hz</div>
@@ -101,6 +101,34 @@
           <dt>D-PAD</dt><dd>fumble</dd>
         </dl>
       </div>
+    </section>
+
+    <section id="run-panel" class="panel" hidden>
+      <div class="label">RUN // POLICY ON LAB</div>
+      <dl class="readout">
+        <dt>LAB</dt><dd><span id="run-lab-dot" class="dot"></span> <span id="run-lab">—</span></dd>
+        <dt>MARTY</dt><dd id="run-marty">—</dd>
+        <dt>STATE</dt><dd id="run-state">—</dd>
+        <dt>MODEL</dt><dd id="run-model">—</dd>
+      </dl>
+      <label class="field">CHECKPOINT
+        <select id="run-ckpt"></select>
+      </label>
+      <label class="field">OR A PATH ON LAB
+        <input id="run-path" type="text" placeholder="/home/…/checkpoints/something.pth" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="run-load"><button id="run-load">LOAD</button> <span id="run-model-msg"></span></div>
+      <label class="field">COMMAND
+        <input id="run-text" type="text" maxlength="200" placeholder="pick up the orange cube" autocomplete="off">
+      </label>
+      <div class="rec-buttons"><button id="run-go">RUN</button><button id="run-stop">STOP</button></div>
+      <div id="run-msg"></div>
+      <dl class="readout">
+        <dt>NOW</dt><dd id="run-now">—</dd>
+        <dt>LAST</dt><dd id="run-last">—</dd>
+      </dl>
+      <div class="pad-help dim">The pad still drives and BACK still homes; START won't begin a demo on this tab.
+        marty's own pad always wins.</div>
     </section>
 
     <section id="controller-panel" class="panel">

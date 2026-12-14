@@ -424,17 +424,107 @@ $('cancel').onclick = () => command('/api/cancel');
 let tab = 'hud';
 let statsKept;  // the recorder's kept count when the stats were last fetched
 let statsSeq = 0;
-function showTab(name) {
+async function showTab(name) {
+  // The recorder ignores the pad's START on RUN; it refuses RUN mid-demo
+  const mode = name === 'run' ? 'run' : 'record';
+  let reply;
+  try {
+    reply = await (await fetch('/api/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                              body: JSON.stringify({ mode }) })).json();
+  } catch (e) { reply = { ok: false, error: 'station not reachable' }; }
+  if (!reply.ok && name === 'run') { $('stats-msg').textContent = reply.error; return; }
   tab = name;
-  $('tab-hud').classList.toggle('active', name === 'hud');
-  $('tab-record').classList.toggle('active', name === 'record');
+  for (const t of ['hud', 'record', 'run']) $('tab-' + t).classList.toggle('active', name === t);
   if (name === 'record') refreshStats();
   $('arm-panel').hidden = name !== 'hud';
   $('controller-panel').hidden = name !== 'hud';
   $('record-panel').hidden = name !== 'record';
+  $('run-panel').hidden = name !== 'run';
+  if (name === 'run') { refreshCheckpoints(); pollRun(); }
 }
 $('tab-hud').onclick = () => showTab('hud');
 $('tab-record').onclick = () => showTab('record');
+$('tab-run').onclick = () => showTab('run');
+showTab('hud');  // a reloaded page puts the recorder back in record mode
+
+// ---- RUN tab --------------------------------------------------------------------------------
+// The policy runs on lab; the station relays these requests to it (/api/vla/*).
+let runStatus = null;
+let runModelPath;  // the loaded checkpoint the dropdown was last built for
+async function vla(path, body) {
+  try {
+    const r = await fetch('/api/vla/' + path, body === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch (e) { return { ok: false, error: 'station not reachable' }; }
+}
+const baseName = p => p ? p.split('/').pop() : '';
+function ago(t) {
+  const s = Date.now() / 1000 - t;
+  return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago`
+    : `${Math.round(s / 86400)} d ago`;
+}
+async function refreshCheckpoints() {
+  const body = await vla('checkpoints');
+  const sel = $('run-ckpt');
+  if (!body.ok) { sel.replaceChildren(); return; }
+  const keep = sel.value;
+  sel.replaceChildren(...body.checkpoints.map(c => {
+    const o = document.createElement('option');
+    o.value = c.path;
+    o.textContent = `${c.name} · ${ago(c.modified)}` + (c.path === body.loaded ? ' · LOADED' : '');
+    return o;
+  }));
+  const paths = body.checkpoints.map(c => c.path);
+  sel.value = paths.includes(keep) ? keep : (body.loaded && paths.includes(body.loaded) ? body.loaded : paths[0] || '');
+}
+async function pollRun() {
+  if (tab !== 'run') return;
+  runStatus = await vla('status');
+  renderRun();
+  setTimeout(pollRun, 1000);
+}
+function renderRun() {
+  const st = runStatus || {};
+  const up = !!st.ok;
+  $('run-lab-dot').className = 'dot' + (up ? ' live' : '');
+  $('run-lab').textContent = up ? 'UP' : (st.error || '—').toUpperCase();
+  $('run-marty').textContent = up ? st.marty.toUpperCase() : '—';
+  $('run-state').textContent = up ? st.state.toUpperCase() : '—';
+  $('run-state').className = up ? st.state : '';
+  const m = (up && st.model) || {};
+  $('run-model').textContent = m.loading ? `loading ${baseName(m.loading)}…` : (baseName(m.path) || 'none loaded');
+  $('run-model-msg').textContent = m.error || '';
+  $('run-model-msg').className = m.error ? 'bad' : '';
+  if (up && !m.loading && m.path !== runModelPath) { runModelPath = m.path; refreshCheckpoints(); }
+  const idle = up && st.state === 'idle';
+  $('run-load').disabled = !idle;
+  $('run-go').disabled = !idle || st.marty !== 'up' || !m.path;
+  $('run-stop').disabled = !(up && (st.state === 'running' || st.state === 'homing'));
+  $('run-go').title = !up ? 'lab not answering' : st.marty !== 'up' ? "marty hasn't checked in" : !m.path ? 'load a model first' : '';
+  const r = up && st.run;
+  $('run-now').textContent = r ? `#${r.id} “${r.text}”` : '—';
+  const l = up && st.last;
+  $('run-last').textContent = l ? `#${l.id} “${l.text}” → ${l.result} · ${l.steps} steps` : '—';
+}
+async function runAction(path, body, msg) {
+  $('run-msg').textContent = msg || '';
+  const reply = await vla(path, body);
+  if (!reply.ok) $('run-msg').textContent = reply.error;
+  runStatus = await vla('status');
+  renderRun();
+}
+$('run-load').onclick = () => {
+  const path = $('run-path').value.trim() || $('run-ckpt').value;
+  if (path) runAction('load', { path }, `loading ${baseName(path)}…`);
+};
+$('run-go').onclick = () => {
+  const text = $('run-text').value.trim();
+  if (!text) { $('run-msg').textContent = 'type a command first'; return; }
+  runAction('run', { text });
+};
+$('run-text').onkeydown = e => { if (e.key === 'Enter' && !$('run-go').disabled) $('run-go').onclick(); };
+$('run-stop').onclick = () => runAction('stop', {});
 
 const PHASE_BUTTONS = { 'rec-start': ['idle'], 'rec-done': ['recording'], 'rec-keep': ['review'],
                         'rec-discard': ['recording', 'done_hold', 'review'] };

@@ -235,7 +235,7 @@ class VlaServer:
             loaded, error = path, None
         except Exception as e:
             traceback.print_exc()
-            loaded, error = previous, f'{os.path.basename(path)}: {e}'
+            loaded, error = previous, f'{os.path.basename(path)}: {type(e).__name__}: {e}'
             if previous:  # a failed load can leave the weights half-written
                 try:
                     self._apply(previous)

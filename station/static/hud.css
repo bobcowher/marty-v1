@@ -197,6 +197,16 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 .field input { font: inherit; font-size: 14px; color: var(--white); background: var(--bg); border: 1px solid var(--line); padding: 6px 8px; }
 .field input:focus { outline: none; border-color: var(--cyan); box-shadow: var(--glow); }
 .field input:disabled { color: var(--dim); }
+.field select { font: inherit; font-size: 14px; color: var(--white); background: var(--bg); border: 1px solid var(--line); padding: 6px 8px; }
+#run-panel { flex: 1; display: flex; flex-direction: column; gap: 12px; padding-top: 26px; }
+.run-load { display: flex; align-items: center; gap: 12px; }
+.run-load button { padding: 8px 18px; }
+#run-model-msg { color: var(--dim); }
+#run-model-msg.bad, #run-msg { color: var(--amber); }
+#run-msg { min-height: 1.4em; font-size: 15px; letter-spacing: .06em; }
+#run-state.running { color: var(--red); text-shadow: 0 0 6px var(--red); }
+#run-state.homing, #run-state.loading { color: var(--amber); }
+#run-stop:not(:disabled) { border-color: var(--red); color: var(--red); }
 .readout { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; letter-spacing: .1em; }
 .readout dt { color: var(--dim); font-size: 10px; align-self: center; }
 .readout dd { margin: 0; color: var(--white); font-variant-numeric: tabular-nums; }
