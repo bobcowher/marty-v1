@@ -3,6 +3,8 @@
 A command runs the policy (marty-v1-vla's Agent.rollout) until it fires done or hits its
 step limit, then homes. STOP, losing marty or a policy error end it where the arm is.
 """
+import json
+import os
 import threading
 import time
 import traceback
@@ -64,6 +66,38 @@ def run_command(agent, env, text, check, on_home=lambda: None):
     return reason or ('done' if stop_at is not None else 'timeout'), guarded.steps
 
 
+def list_checkpoints(dirs):
+    """Every .pth file in dirs, newest first: [{name, path, size, modified}]."""
+    found = {}
+    for d in dirs:
+        d = os.path.expanduser(d)
+        for name in (os.listdir(d) if os.path.isdir(d) else []):
+            path = os.path.join(d, name)
+            if name.endswith('.pth') and os.path.isfile(path):
+                st = os.stat(path)
+                found[path] = {'name': name, 'path': path, 'size': st.st_size, 'modified': st.st_mtime}
+    return sorted(found.values(), key=lambda c: c['modified'], reverse=True)
+
+
+def read_choice(state_file):
+    """The checkpoint path last loaded, or None."""
+    try:
+        with open(state_file) as f:
+            return json.load(f).get('checkpoint')
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def write_choice(state_file, path):
+    os.makedirs(os.path.dirname(state_file) or '.', exist_ok=True)
+    with open(state_file, 'w') as f:
+        json.dump({'checkpoint': path}, f)
+
+
+def is_checkpoint(path):
+    return isinstance(path, str) and path.endswith('.pth') and os.path.isfile(os.path.expanduser(path))
+
+
 class VlaServer:
     """Answers inbox requests: checkin, run, stop, status. One command runs at a time.
 
@@ -71,11 +105,20 @@ class VlaServer:
     arm. The loader sets .agent once the policy is on the GPU (None means loading). marty
     is up while check-ins keep arriving; after checkin_timeout_s without one it is down,
     and a run in progress ends 'lost marty'. A check-in after that opens a fresh env.
+
+    apply_checkpoint(path) loads a checkpoint's weights into the agent (raises if it can't);
+    checkpoint_dirs are listed for the page; the last good load is kept in state_file.
     """
 
-    def __init__(self, open_env, clock=time.monotonic, checkin_timeout_s=6.0):
+    def __init__(self, open_env, clock=time.monotonic, checkin_timeout_s=6.0,
+                 apply_checkpoint=None, checkpoint_dirs=(), state_file=None):
         self.agent = None
         self.run_thread = None
+        self.load_thread = None
+        self._apply = apply_checkpoint
+        self._dirs = list(checkpoint_dirs)
+        self._state_file = state_file
+        self._model = {'path': None, 'loading': None, 'error': None}
         self._open_env = open_env
         self._clock = clock
         self._timeout = checkin_timeout_s
@@ -91,12 +134,20 @@ class VlaServer:
 
     def handle(self, request):
         kind = request.get('kind')
-        handler = {'checkin': self._checkin, 'run': self._start_run,
-                   'stop': self._stop_run, 'status': self._status}.get(kind)
+        handler = {'checkin': self._checkin, 'run': self._start_run, 'stop': self._stop_run,
+                   'status': self._status, 'checkpoints': self._checkpoints,
+                   'load': self._start_load}.get(kind)
         if handler is None:
             return {'ok': False, 'error': 'unknown request'}
         with self._lock:
             return handler(request)
+
+    def set_agent(self, agent, checkpoint=None):
+        """The policy is on the GPU; checkpoint names the weights it already has, if any."""
+        with self._lock:
+            self.agent = agent
+            if checkpoint is not None:
+                self._model = {'path': checkpoint, 'loading': None, 'error': None}
 
     def _marty_up(self):
         return self._clock() - self._last_checkin <= self._timeout
@@ -121,8 +172,10 @@ class VlaServer:
         text = str(request.get('text', '')).strip()
         if not text:
             return {'ok': False, 'error': 'empty command'}
-        if self.agent is None:
+        if self.agent is None or self._model['loading']:
             return {'ok': False, 'error': 'loading'}
+        if self._model['path'] is None:
+            return {'ok': False, 'error': 'no model loaded'}
         if not self._marty_up():
             return {'ok': False, 'error': 'no marty'}
         if self._run is not None:
@@ -157,13 +210,51 @@ class VlaServer:
             if env is not self._env:
                 env.close()  # marty rebooted during the run
 
+    def _checkpoints(self, request):
+        return {'ok': True, 'checkpoints': list_checkpoints(self._dirs), 'loaded': self._model['path']}
+
+    def _start_load(self, request):
+        path = request.get('path')
+        if not is_checkpoint(path):
+            return {'ok': False, 'error': 'no such checkpoint'}
+        if self.agent is None:
+            return {'ok': False, 'error': 'loading'}
+        if self._run is not None or self._model['loading']:
+            return {'ok': False, 'error': 'busy'}
+        path = os.path.expanduser(path)
+        self._model = {**self._model, 'loading': path}
+        self.load_thread = threading.Thread(target=self._load_worker, args=(path, self._model['path']),
+                                            daemon=True)
+        self.load_thread.start()
+        return {'ok': True}
+
+    def _load_worker(self, path, previous):
+        print(f"LOAD {path}", flush=True)
+        try:
+            self._apply(path)
+            loaded, error = path, None
+        except Exception as e:
+            traceback.print_exc()
+            loaded, error = previous, f'{os.path.basename(path)}: {e}'
+            if previous:  # a failed load can leave the weights half-written
+                try:
+                    self._apply(previous)
+                except Exception:
+                    traceback.print_exc()
+                    loaded = None
+        if loaded == path and self._state_file:
+            write_choice(self._state_file, path)
+        with self._lock:
+            self._model = {'path': loaded, 'loading': None, 'error': error}
+        print(f"LOAD {path}: {error or 'ok'}", flush=True)
+
     def _stop_run(self, request):
         self._stop = True  # cleared when the next run starts
         return {'ok': True}
 
     def _status(self, request):
-        state = ('loading' if self.agent is None else 'idle' if self._run is None
+        state = ('loading' if self.agent is None or self._model['loading'] else 'idle' if self._run is None
                  else 'homing' if self._homing else 'running')
         return {'ok': True, 'marty': 'up' if self._marty_up() else 'down', 'state': state,
-                'run': dict(self._run) if self._run else None,
+                'model': dict(self._model), 'run': dict(self._run) if self._run else None,
                 'last': dict(self._last) if self._last else None}

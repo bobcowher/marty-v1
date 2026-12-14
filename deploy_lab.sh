@@ -11,7 +11,7 @@
 #   - ~/pythonprojects/marty-v1-vla (the policy code; read-only to us, we never change it)
 #   - conda env marty-vla-server: marty-v1-vla's requirements.txt, then marty-v1 installed
 #     editable over the marty-gym it pins. Separate from training's env on purpose.
-#   - ~/marty-vla/policy.pth: link the checkpoint to serve (e.g. from a Beekeeper run)
+#   - the model: picked in the station's RUN tab (remembered in ~/.config/marty-vla/server.json)
 #   - port 5570/tcp open to the LAN (ufw is active on lab)           [Ansible]
 #   - linger for the user, so the unit starts at boot without a login [Ansible]
 #   - user unit marty-vla.service, enabled
@@ -39,7 +39,6 @@ pip install -q -r ~/pythonprojects/marty-v1-vla/requirements.txt
 pip install -q -e ~/pythonprojects/marty-v1
 
 mkdir -p ~/marty-vla ~/.config/systemd/user
-[ -e ~/marty-vla/policy.pth ] || echo "WARNING: link a checkpoint to ~/marty-vla/policy.pth before the service can load"
 
 [ "$(loginctl show-user "$USER" -p Linger --value)" = yes ] || echo "WARNING: no linger for $USER: the service won't start at boot (Ansible)"
 

@@ -1,4 +1,4 @@
-"""Talk to the VLA server: python -m vla_server.cli [--lab HOST:PORT] run TEXT | stop | status"""
+"""Talk to the VLA server: python -m vla_server.cli [--lab HOST:PORT] run TEXT | stop | status | checkpoints | load PATH"""
 import argparse
 import json
 
@@ -20,10 +20,14 @@ def main(argv=None):
     sub.add_parser('run').add_argument('text', nargs='+')
     sub.add_parser('stop')
     sub.add_parser('status')
+    sub.add_parser('checkpoints')
+    sub.add_parser('load').add_argument('path', help="a .pth file on lab")
     args = p.parse_args(argv)
     msg = {'kind': args.cmd}
     if args.cmd == 'run':
         msg.update(text=' '.join(args.text), source='cli')
+    elif args.cmd == 'load':
+        msg.update(path=args.path)
     print(json.dumps(request(args.lab, msg), indent=2))
 
 

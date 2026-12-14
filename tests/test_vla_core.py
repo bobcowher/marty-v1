@@ -1,10 +1,12 @@
 """vla_server.core against a fake policy and a fake arm: no ZMQ, no torch, no marty."""
 
-import pytest
-
+import os
 import threading
 
-from vla_server.core import GuardedEnv, RunEnded, VlaServer, run_command
+import pytest
+
+from vla_server.core import (GuardedEnv, RunEnded, VlaServer, list_checkpoints, read_choice,
+                             run_command, write_choice)
 
 STEP_LIMIT = 50
 
@@ -196,13 +198,13 @@ def test_run_refused_while_loading(rig):
 
 def test_run_refused_without_marty(rig):
     server, _, _ = rig
-    server.agent = FakeAgent(stop_after=2)
+    server.set_agent(FakeAgent(stop_after=2), 'test.pth')
     assert run(server) == {'ok': False, 'error': 'no marty'}
 
 
 def test_empty_command_is_refused(rig):
     server, _, _ = rig
-    server.agent = FakeAgent(stop_after=2)
+    server.set_agent(FakeAgent(stop_after=2), 'test.pth')
     checkin(server)
     assert run(server, '  ') == {'ok': False, 'error': 'empty command'}
 
@@ -210,7 +212,7 @@ def test_empty_command_is_refused(rig):
 def test_run_refused_while_busy_then_done_homes(rig):
     server, _, envs = rig
     gate = threading.Event()
-    server.agent = FakeAgent(stop_after=5, gate=gate)
+    server.set_agent(FakeAgent(stop_after=5, gate=gate), 'test.pth')
     checkin(server)
     assert run(server) == {'ok': True, 'id': 1}
     status = server.handle({'kind': 'status'})
@@ -228,7 +230,7 @@ def test_run_refused_while_busy_then_done_homes(rig):
 def test_stop_ends_a_run_without_homing(rig):
     server, _, envs = rig
     gate = threading.Event()
-    server.agent = FakeAgent(gate=gate)
+    server.set_agent(FakeAgent(gate=gate), 'test.pth')
     checkin(server)
     run(server)
     assert server.handle({'kind': 'stop'}) == {'ok': True}
@@ -240,7 +242,7 @@ def test_stop_ends_a_run_without_homing(rig):
 
 def test_stop_does_not_carry_over_to_the_next_run(rig):
     server, _, _ = rig
-    server.agent = FakeAgent(stop_after=3)
+    server.set_agent(FakeAgent(stop_after=3), 'test.pth')
     checkin(server)
     server.handle({'kind': 'stop'})       # while idle
     run(server)
@@ -257,7 +259,7 @@ def test_stop_when_idle_is_ok(rig):
 def test_marty_lost_mid_run(rig):
     server, clock, envs = rig
     gate = threading.Event()
-    server.agent = FakeAgent(gate=gate)
+    server.set_agent(FakeAgent(gate=gate), 'test.pth')
     checkin(server)
     run(server)
     clock.t += 7                          # check-ins stopped: marty lost power
@@ -270,7 +272,7 @@ def test_marty_lost_mid_run(rig):
 def test_a_reboot_mid_run_ends_the_old_run(rig):
     server, clock, envs = rig
     gate = threading.Event()
-    server.agent = FakeAgent(gate=gate)
+    server.set_agent(FakeAgent(gate=gate), 'test.pth')
     checkin(server)
     run(server)
     clock.t += 30
@@ -292,7 +294,7 @@ def test_unknown_kind_is_an_error(rig):
 def test_failure_while_homing_is_reported_and_the_server_stays_usable(rig):
     # C2: marty cut while homing used to leave the server 'busy' forever
     server, _, envs = rig
-    server.agent = FakeAgent(stop_after=2)
+    server.set_agent(FakeAgent(stop_after=2), 'test.pth')
     checkin(server)
     envs[0].home_error = TimeoutError("marty didn't finish homing within 60 s")
     run(server)
@@ -307,7 +309,7 @@ def test_failure_while_homing_is_reported_and_the_server_stays_usable(rig):
 def test_failure_at_run_start_is_reported_and_the_server_stays_usable(rig):
     # C2: no camera frames at run start (observe raises)
     server, _, envs = rig
-    server.agent = FakeAgent(stop_after=2)
+    server.set_agent(FakeAgent(stop_after=2), 'test.pth')
     checkin(server)
     envs[0].observe_error = RuntimeError('no frames')
     run(server)
@@ -349,3 +351,121 @@ def test_a_check_in_that_cannot_open_an_env_is_refused(rig):
     reply = server.handle({'kind': 'checkin', 'host': 'not a host'})
     assert reply['ok'] is False and 'Invalid argument' in reply['error']
     assert server.handle({'kind': 'status'})['marty'] == 'down'
+
+
+# ---- model selection (RUN tab, 2026-12-13) --------------------------------------------------
+
+def ckpts(tmp_path, *names):
+    paths = []
+    for i, name in enumerate(names):
+        p = tmp_path / name
+        p.write_bytes(b'x' * (i + 1))
+        os.utime(p, (1000 + i, 1000 + i))
+        paths.append(str(p))
+    return paths
+
+
+def model_server(tmp_path, apply, state_file=None):
+    server = VlaServer(lambda host: FakeEnv(), clock=Clock(), apply_checkpoint=apply,
+                       checkpoint_dirs=[str(tmp_path)], state_file=state_file)
+    server.set_agent(FakeAgent())
+    return server
+
+
+def settle(server):
+    server.load_thread.join(5)
+    assert not server.load_thread.is_alive()
+
+
+def test_list_checkpoints_newest_first_pth_only(tmp_path):
+    old, new = ckpts(tmp_path, 'a.pth', 'b.pth')
+    (tmp_path / 'notes.txt').write_text('x')
+    found = list_checkpoints([str(tmp_path), str(tmp_path / 'missing')])
+    assert [c['path'] for c in found] == [new, old]
+    assert found[0]['name'] == 'b.pth' and found[0]['size'] == 2
+
+
+def test_choice_round_trips_and_a_missing_file_is_none(tmp_path):
+    state = str(tmp_path / 'deep' / 'server.json')
+    assert read_choice(state) is None
+    write_choice(state, '/x/a.pth')
+    assert read_choice(state) == '/x/a.pth'
+
+
+def test_a_fresh_agent_has_no_model_and_runs_are_refused(tmp_path):
+    server = model_server(tmp_path, apply=lambda p: None)
+    checkin(server)
+    assert run(server) == {'ok': False, 'error': 'no model loaded'}
+    assert server.handle({'kind': 'status'})['model'] == {'path': None, 'loading': None, 'error': None}
+
+
+def test_load_applies_the_checkpoint_and_remembers_it(tmp_path):
+    (path,) = ckpts(tmp_path, 'a.pth')
+    applied, state = [], str(tmp_path / 'server.json')
+    server = model_server(tmp_path, apply=applied.append, state_file=state)
+    assert server.handle({'kind': 'load', 'path': path}) == {'ok': True}
+    settle(server)
+    assert applied == [path]
+    assert server.handle({'kind': 'status'})['model'] == {'path': path, 'loading': None, 'error': None}
+    assert read_choice(state) == path
+
+
+def test_status_says_loading_while_a_checkpoint_loads(tmp_path):
+    (path,) = ckpts(tmp_path, 'a.pth')
+    gate = threading.Event()
+    server = model_server(tmp_path, apply=lambda p: gate.wait(5))
+    server.handle({'kind': 'load', 'path': path})
+    status = server.handle({'kind': 'status'})
+    assert status['state'] == 'loading' and status['model']['loading'] == path
+    checkin(server)
+    assert run(server) == {'ok': False, 'error': 'loading'}
+    assert server.handle({'kind': 'load', 'path': path}) == {'ok': False, 'error': 'busy'}
+    gate.set()
+    settle(server)
+
+
+def test_a_failed_load_puts_the_previous_checkpoint_back(tmp_path):
+    good, bad = ckpts(tmp_path, 'good.pth', 'bad.pth')
+    applied = []
+
+    def apply(p):
+        applied.append(p)
+        if p == bad:
+            raise ValueError('trained on revision 4')
+    state = str(tmp_path / 'server.json')
+    server = model_server(tmp_path, apply, state_file=state)
+    server.handle({'kind': 'load', 'path': good})
+    settle(server)
+    server.handle({'kind': 'load', 'path': bad})
+    settle(server)
+    assert applied == [good, bad, good]  # weights may be half-written: load the old ones again
+    model = server.handle({'kind': 'status'})['model']
+    assert model['path'] == good and 'trained on revision 4' in model['error']
+    assert read_choice(state) == good
+
+
+def test_load_refuses_a_path_that_is_not_a_checkpoint(tmp_path):
+    server = model_server(tmp_path, apply=lambda p: None)
+    (tmp_path / 'notes.txt').write_text('x')
+    for path in (str(tmp_path / 'nope.pth'), str(tmp_path / 'notes.txt'), '', None):
+        assert server.handle({'kind': 'load', 'path': path}) == {'ok': False, 'error': 'no such checkpoint'}
+
+
+def test_load_is_refused_during_a_run(rig, tmp_path):
+    server, _, _ = rig
+    (path,) = ckpts(tmp_path, 'a.pth')
+    gate = threading.Event()
+    server.set_agent(FakeAgent(gate=gate), 'test.pth')
+    checkin(server)
+    run(server)
+    assert server.handle({'kind': 'load', 'path': path}) == {'ok': False, 'error': 'busy'}
+    server.handle({'kind': 'stop'})
+    gate.set()
+    finish(server)
+
+
+def test_checkpoints_request_lists_the_dirs_and_the_loaded_one(tmp_path):
+    old, new = ckpts(tmp_path, 'a.pth', 'b.pth')
+    server = model_server(tmp_path, apply=lambda p: None)
+    reply = server.handle({'kind': 'checkpoints'})
+    assert reply['ok'] and [c['path'] for c in reply['checkpoints']] == [new, old]
