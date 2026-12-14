@@ -28,7 +28,7 @@ import subprocess
 import numpy as np
 
 from marty_gym.teleop import action_from
-from marty_v1_data.dataset import DatasetShard
+from marty_v1_data import DatasetShard
 
 HELLO_EVERY = 10  # ticks between status hellos while stepping (the actions keep us alive anyway)
 

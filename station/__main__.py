@@ -20,29 +20,22 @@ def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0
     lab: the VLA server's host:port for the RUN tab (None: the tab says no lab)."""
     from marty_gym.env import MartyEnv
     import marty_v1_data
-    from marty_v1_data.phrases import read_phrases, write_phrases
-    from marty_v1_data.rename import rename_task
-    from marty_v1_data.stats import summarize
+    from marty_v1_data import Dataset
     pad = SnapshotPad(pad)
     env = MartyEnv(marty, control_hz=CONTROL_HZ)
     recorder = DemoRecorder(env, pad, root=root, no_gripper=no_gripper,
                             data_commit=git_commit(os.path.dirname(marty_v1_data.__file__)))
 
+    dataset = Dataset(root)  # one, so its summary cache lasts the session
+
     def rename(task, description):
         if recorder.mode != 'idle':  # a demo being recorded or reviewed saves into its task's folder
             raise RuntimeError("a demo is in progress: keep or discard it first")
-        return rename_task(root, task, description)
-
-    def task_dir(task):
-        path = os.path.join(root, task)
-        if task in ('.', '..') or os.sep in task or not os.path.isdir(path):
-            raise ValueError(f"no task {task!r}")
-        return path
+        return dataset.rename_task(task, description)
 
     app = create_app(marty, pad_info=pad.info, video_min_gap_s=video_min_gap_s,
-                     stats=lambda: summarize(root), rename=rename,
-                     get_phrases=lambda task: read_phrases(task_dir(task)),
-                     set_phrases=lambda task, train, eval_: write_phrases(task_dir(task), train, eval_),
+                     stats=dataset.summary, rename=rename,
+                     get_phrases=dataset.phrases, set_phrases=dataset.set_phrases,
                      vla=(lambda msg: request(lab, msg)) if lab else None, set_mode=recorder.set_mode)
     return app, ControlLoop(recorder, hz=CONTROL_HZ, robot=robot)
 

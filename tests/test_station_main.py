@@ -71,14 +71,16 @@ def test_station_refuses_to_rename_during_a_demo(tmp_path):
 
 
 def test_station_phrases_live_in_the_task_folder(tmp_path):
-    from marty_v1_data.phrases import read_phrases
+    import json
     save_shard(tmp_path, "Pick up the cup")
     app, _ = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
     client = app.test_client()
     r = client.post('/api/phrases/pick_up_the_cup', json={'train': ["Grab the cup"], 'eval': []})
     assert r.status_code == 200
-    assert read_phrases(str(tmp_path / 'pick_up_the_cup')) == {'train': ["Grab the cup"], 'eval': []}
-    assert client.get('/api/phrases/pick_up_the_cup').get_json()['train'] == ["Grab the cup"]
+    saved = json.loads((tmp_path / 'pick_up_the_cup' / 'phrases.json').read_text())
+    assert saved == {'train': ["Grab the cup"], 'eval': []}
+    # The task's own description always trains, so the page lists it first
+    assert client.get('/api/phrases/pick_up_the_cup').get_json()['train'] == ["Pick up the cup", "Grab the cup"]
 
 
 def test_station_refuses_phrases_for_a_task_that_is_not_there(tmp_path):

@@ -28,11 +28,12 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
                stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []},
                rename=None, get_phrases=None, set_phrases=None, vla=None, set_mode=None):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
-    stats(): the dataset summary (marty_v1_data.stats.summarize of the recording root).
-    rename(task, description): relabel a task folder's demos (marty_v1_data.rename.rename_task);
+    stats(): the dataset summary (marty_v1_data.Dataset.summary of the recording root).
+    rename(task, description): relabel a task folder's demos (Dataset.rename_task);
     raises ValueError for bad input, FileExistsError / RuntimeError when it can't now.
-    get_phrases(task) -> {'train', 'eval'} and set_phrases(task, train, eval): a task's extra
-    phrases (marty_v1_data.phrases); both raise ValueError for a bad task or phrase list.
+    get_phrases(task) -> {'train', 'eval'} and set_phrases(task, train, eval): a task's phrases
+    (Dataset.phrases, whose train list starts with the stored description; Dataset.set_phrases);
+    both raise ValueError for a bad task or phrase list.
     video_min_gap_s caps /video (0 = every frame; worth 0.1 when the station runs on marty).
     vla(msg): one request to the VLA server on lab, its reply (vla_server.cli.request).
     set_mode('record' | 'run'): the recorder's mode; raises RuntimeError mid-demo."""
@@ -68,9 +69,9 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     @app.get('/api/stats')
     def get_stats():
         """The dataset summary, plus 'current': the folder the typed task records into."""
-        from marty_v1_data.dataset import task_slug
+        from marty_v1_data import Dataset
         task = request.args.get('task', '').strip()
-        return jsonify({**stats(), 'current': task_slug(task) if task else None})
+        return jsonify({**stats(), 'current': Dataset.task_slug(task) if task else None})
 
     @app.post('/api/rename_task')
     def rename_task():
