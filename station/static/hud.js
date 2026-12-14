@@ -277,6 +277,7 @@ function renderPad() {
     text.classList.toggle('on', on);
   }
   $('dpad').classList.toggle('on', !!(live && (p.dpad[0] || p.dpad[1])));
+  renderPadWhere(p);
 
   const action = S && S.action;
   ACTIONS.forEach((_, i) => {
@@ -922,3 +923,108 @@ tick(); setInterval(tick, 1000);
   };
   setTimeout(step, 150);
 })();
+
+
+// ---- This browser's pad -----------------------------------------------------------------
+// Chrome's Gamepad API: the pad on the machine showing this page drives marty, through the
+// station (POST /api/pad, station/browser_pad.py). Sent ~30 times a second while the page is
+// visible; the station stops the arm when updates stop for 0.3 s (tab hidden, laptop shut,
+// Wi-Fi gone). A pad plugged into the station machine wins over any browser.
+const BROWSER_ID = Math.random().toString(36).slice(2, 10);
+const PAD_SEND_MS = 33;
+const TRIGGER_HELD = 0.5;
+// Chrome's 'standard' mapping, by button index
+const STANDARD = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'LS', 'RS'];
+const HOME_BUTTON = 16;
+const canReadPads = typeof navigator.getGamepads === 'function';  // Firefox hides it on plain HTTP
+let myPad = { seen: false, unknown: null, driving: false };
+let padHeld = {};        // buttons held at the last frame, for press edges
+let padPressed = new Set();  // pressed since the last send
+let padLastSend = 0, padInFlight = false, padWasSending = false;
+
+function findPad() {
+  const pads = [...navigator.getGamepads()].filter(Boolean);
+  myPad.seen = pads.length > 0;
+  const gp = pads.find(g => g.mapping === 'standard');
+  myPad.unknown = !gp && pads.length ? pads[0].id : null;
+  return gp || null;
+}
+
+function padMessage(gp) {
+  const buttons = {};
+  STANDARD.forEach((name, i) => {
+    const b = gp.buttons[i];
+    buttons[name] = !!b && (name === 'LT' || name === 'RT' ? b.value > TRIGGER_HELD : b.pressed);
+  });
+  buttons.Home = !!(gp.buttons[HOME_BUTTON] && gp.buttons[HOME_BUTTON].pressed);
+  const on = i => (gp.buttons[i] && gp.buttons[i].pressed) ? 1 : 0;
+  for (const [name, held] of Object.entries(buttons)) if (held && !padHeld[name]) padPressed.add(name);
+  padHeld = buttons;
+  return { browser: BROWSER_ID, name: gp.id, axes: gp.axes.slice(0, 4), buttons,
+           pressed: [...padPressed], dpad: [on(15) - on(14), on(12) - on(13)] };
+}
+
+async function sendPad(msg) {
+  padInFlight = true;
+  padPressed = new Set();
+  try {
+    const r = await fetch('/api/pad', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify(msg) });
+    const reply = await r.json();
+    myPad.driving = !!reply.driving;
+    if (reply.buzz) rumble(reply.buzz);
+  } catch (e) { myPad.driving = false; }
+  padInFlight = false;
+}
+
+function padGone() {  // tell the station now rather than letting it time out
+  if (!padWasSending) return;
+  padWasSending = false;
+  padHeld = {};
+  padPressed = new Set();
+  fetch('/api/pad', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+                      body: JSON.stringify({ browser: BROWSER_ID, connected: false }) }).catch(() => {});
+}
+
+function rumble(pulses) {
+  const gp = findPad();
+  const act = gp && gp.vibrationActuator;
+  if (!act) return;
+  for (let i = 0; i < pulses; i++)
+    setTimeout(() => act.playEffect('dual-rumble', { duration: 250, strongMagnitude: .6, weakMagnitude: .6 })
+      .catch(() => {}), i * 500);
+}
+
+function padFrame() {
+  requestAnimationFrame(padFrame);  // animation frames stop while the page is hidden
+  if (!canReadPads || document.hidden) return;
+  const gp = findPad();
+  if (!gp) { padGone(); return; }
+  const msg = padMessage(gp);
+  const edge = msg.pressed.length > 0;
+  const now = performance.now();
+  if (!padInFlight && (edge || now - padLastSend >= PAD_SEND_MS)) {
+    padLastSend = now;
+    padWasSending = true;
+    sendPad(msg);
+  }
+}
+if (canReadPads) {
+  addEventListener('gamepaddisconnected', () => { if (!findPad()) padGone(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) padGone(); });
+  addEventListener('pagehide', padGone);
+  requestAnimationFrame(padFrame);
+}
+
+function renderPadWhere(p) {
+  const w = $('pad-where');
+  let text = '', wait = false;
+  if (p && p.where === 'station') text = '· PLUGGED INTO THE STATION';
+  else if (p && p.where === 'browser' && p.browser === BROWSER_ID) text = '· THIS BROWSER';
+  else if (p && p.where === 'browser' && p.connected) text = `· IN USE ON ${p.host}`;
+  else if (!canReadPads) { text = "· THIS BROWSER CAN'T READ PADS HERE: USE CHROME"; wait = true; }
+  else if (myPad.unknown) { text = `· PAD NOT RECOGNISED: ${myPad.unknown}`; wait = true; }
+  else if (!myPad.seen) { text = '· PRESS A BUTTON ON YOUR PAD'; wait = true; }
+  w.textContent = text;
+  w.className = wait ? 'wait' : '';
+}
