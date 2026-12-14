@@ -24,11 +24,18 @@ def open_marty(host):
     return make_env('live', host=host, client_name=f'vla@{socket.gethostname()}')  # as play.py
 
 
+# As scripts/play.py runs the policy: predict 8 steps, run all 8 before looking again.
+# Agent's own default runs 4, which dithers between directions on the arm.
+CHUNK_SIZE = 8
+EXECUTE_STEPS = 8
+
+
 def build_agent(vla_repo):
     """marty-v1-vla's Agent with its base model and no checkpoint yet."""
     sys.path.insert(0, os.path.abspath(os.path.expanduser(vla_repo)))
     from agent import Agent  # marty-v1-vla: read-only to us
-    return Agent(eval=True, max_buffer_size=1)  # no data loaded, so no 100k-frame buffer
+    return Agent(eval=True, max_buffer_size=1,  # no data loaded, so no 100k-frame buffer
+                 chunk_size=CHUNK_SIZE, execute_steps=EXECUTE_STEPS)
 
 
 def load_agent(vla_repo, checkpoint):

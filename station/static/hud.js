@@ -501,6 +501,10 @@ function renderRun() {
   $('run-load').disabled = !idle;
   $('run-go').disabled = !idle || st.marty !== 'up' || !m.path;
   $('run-stop').disabled = !(up && (st.state === 'running' || st.state === 'homing'));
+  // HOME is the station's own (what Back does), so it works with lab down; not over a run
+  const active = up && (st.state === 'running' || st.state === 'homing');
+  $('run-home').disabled = lost() || active;
+  $('run-home').title = lost() ? 'no link to marty' : active ? 'STOP the run first' : '';
   $('run-go').title = !up ? 'lab not answering' : st.marty !== 'up' ? "marty hasn't checked in" : !m.path ? 'load a model first' : '';
   const r = up && st.run;
   $('run-now').textContent = r ? `#${r.id} “${r.text}”` : '—';
@@ -525,6 +529,10 @@ $('run-go').onclick = () => {
 };
 $('run-text').onkeydown = e => { if (e.key === 'Enter' && !$('run-go').disabled) $('run-go').onclick(); };
 $('run-stop').onclick = () => runAction('stop', {});
+$('run-home').onclick = async () => {
+  const reply = await (await fetch('/api/home', { method: 'POST' })).json();
+  $('run-msg').textContent = reply.ok ? 'going home' : reply.error;
+};
 
 const PHASE_BUTTONS = { 'rec-start': ['idle'], 'rec-done': ['recording'], 'rec-keep': ['review'],
                         'rec-discard': ['recording', 'done_hold', 'review'] };

@@ -36,7 +36,8 @@ def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0
     app = create_app(marty, pad_info=pad.info, video_min_gap_s=video_min_gap_s,
                      stats=dataset.summary, rename=rename,
                      get_phrases=dataset.phrases, set_phrases=dataset.set_phrases,
-                     vla=(lambda msg: request(lab, msg)) if lab else None, set_mode=recorder.set_mode)
+                     vla=(lambda msg: request(lab, msg)) if lab else None, set_mode=recorder.set_mode,
+                     home=recorder.request_home)
     return app, ControlLoop(recorder, hz=CONTROL_HZ, robot=robot)
 
 

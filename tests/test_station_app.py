@@ -408,3 +408,18 @@ def test_mode_switch_reaches_the_recorder_and_refusals_come_back():
     modes.append('busy')
     r = client.post('/api/mode', json={'mode': 'run'})
     assert r.status_code == 409 and 'demo is in progress' in r.get_json()['error']
+
+
+def test_home_asks_the_recorder():
+    calls = []
+    _, client = app_with(home=lambda: calls.append('home'))
+    r = client.post('/api/home')
+    assert r.status_code == 200 and r.get_json() == {'ok': True} and calls == ['home']
+
+
+def test_home_mid_demo_is_refused():
+    def home():
+        raise RuntimeError("a demo is in progress: keep or discard it first")
+    _, client = app_with(home=home)
+    r = client.post('/api/home')
+    assert r.status_code == 409 and 'demo' in r.get_json()['error']

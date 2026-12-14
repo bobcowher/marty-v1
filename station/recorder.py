@@ -63,6 +63,7 @@ class DemoRecorder:
         self._dpad_held = False
         self._driving = False     # the idle pad's last action moved the arm
         self.run_mode = False     # the page is on its RUN tab: the pad can't start demos
+        self._home_wanted = False  # the page's HOME, sent on the next tick
 
     def set_mode(self, mode):
         """'record' or 'run' (the page's tab). Run is refused while a demo is in progress."""
@@ -71,6 +72,12 @@ class DemoRecorder:
         if mode == 'run' and self.mode != 'idle':
             raise RuntimeError("a demo is in progress: keep or discard it first")
         self.run_mode = mode == 'run'
+
+    def request_home(self):
+        """The page's HOME (what Back does). Refused while a demo is in progress."""
+        if self.mode != 'idle':
+            raise RuntimeError("a demo is in progress: keep or discard it first")
+        self._home_wanted = True
 
     def status(self):
         return {'phase': self.mode, 'episode': self.last_episode,
@@ -107,7 +114,8 @@ class DemoRecorder:
             self._begin(session)
         elif self.pad.pressed('Start') and phase == 'idle' and not self.run_mode:
             self.env.send_session('start')
-        elif self.pad.pressed('Back'):
+        elif self.pad.pressed('Back') or self._home_wanted:
+            self._home_wanted = False
             self.env.request_home()
 
     def _drive(self, action):

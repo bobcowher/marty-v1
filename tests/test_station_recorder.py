@@ -440,3 +440,21 @@ def test_unknown_mode_is_refused(rig):
     _, _, rec, _ = rig
     with pytest.raises(ValueError):
         rec.set_mode('drive')
+
+
+def test_the_page_can_home_the_arm(rig):
+    env, pad, rec, _ = rig
+    rec.set_mode('run')
+    rec.request_home()
+    assert env.calls.count('home') == 0   # the control loop sends it, not the page's thread
+    rec.tick()
+    assert env.calls.count('home') == 1
+    rec.tick()
+    assert env.calls.count('home') == 1   # once per press
+
+
+def test_the_page_cannot_home_mid_demo(rig):
+    env, pad, rec, _ = rig
+    start_demo(env, pad, rec)
+    with pytest.raises(RuntimeError):
+        rec.request_home()
