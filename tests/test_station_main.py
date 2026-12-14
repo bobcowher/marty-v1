@@ -89,3 +89,17 @@ def test_station_refuses_phrases_for_a_task_that_is_not_there(tmp_path):
     assert client.get('/api/phrases/nope').status_code == 400
     assert client.post('/api/phrases/..', json={'train': [], 'eval': []}).status_code in (400, 404)
     assert not (tmp_path / 'nope').exists()
+
+
+def test_station_takes_a_browser_pad(tmp_path):
+    from station.browser_pad import BrowserPad
+    marty = FakeMarty()
+    app, loop = make_station(marty, NoPad(), root=str(tmp_path), browser_pad=BrowserPad())
+    client = app.test_client()
+    reply = client.post('/api/pad', json={'browser': 'tab1', 'name': 'Pad', 'axes': [0, 0, 0, 0],
+                                          'buttons': {}, 'pressed': [], 'dpad': [0, 0]}).get_json()
+    assert reply['driving'] is True
+    loop.recorder.pad.read()  # the control loop's read
+    marty.push({})
+    pad = client.get('/api/state').get_json()['pad']
+    assert pad['connected'] and pad['where'] == 'browser' and pad['browser'] == 'tab1'

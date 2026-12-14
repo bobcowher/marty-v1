@@ -423,3 +423,20 @@ def test_home_mid_demo_is_refused():
     _, client = app_with(home=home)
     r = client.post('/api/home')
     assert r.status_code == 409 and 'demo' in r.get_json()['error']
+
+
+def test_pad_posts_reach_the_station_pad():
+    seen = []
+
+    def pad_update(msg, host):
+        seen.append((msg, host))
+        return {'ok': True, 'driving': True, 'buzz': 1}
+    _, client = app_with(pad_update=pad_update)
+    r = client.post('/api/pad', json={'browser': 'a', 'axes': [0, 0, 0, 0]})
+    assert r.status_code == 200 and r.get_json() == {'ok': True, 'driving': True, 'buzz': 1}
+    assert seen == [({'browser': 'a', 'axes': [0, 0, 0, 0]}, '127.0.0.1')]
+
+
+def test_pad_post_without_a_browser_pad_is_404():
+    _, client = app_with()
+    assert client.post('/api/pad', json={'browser': 'a'}).status_code == 404

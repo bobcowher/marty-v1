@@ -26,7 +26,8 @@ NOT_RESPONDING = 'main.py not responding'
 
 def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0,
                stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []},
-               rename=None, get_phrases=None, set_phrases=None, vla=None, set_mode=None, home=None):
+               rename=None, get_phrases=None, set_phrases=None, vla=None, set_mode=None, home=None,
+               pad_update=None):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
     stats(): the dataset summary (marty_v1_data.Dataset.summary of the recording root).
     rename(task, description): relabel a task folder's demos (Dataset.rename_task);
@@ -37,7 +38,8 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     video_min_gap_s caps /video (0 = every frame; worth 0.1 when the station runs on marty).
     vla(msg): one request to the VLA server on lab, its reply (vla_server.cli.request).
     set_mode('record' | 'run'): the recorder's mode; raises RuntimeError mid-demo.
-    home(): send the arm home, as the pad's Back does; raises RuntimeError mid-demo."""
+    home(): send the arm home, as the pad's Back does; raises RuntimeError mid-demo.
+    pad_update(msg, host): one update from the page's pad (station.browser_pad.PadSwitch.update)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
 
@@ -168,6 +170,12 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         if kind == 'stop':
             return ask_lab({'kind': 'stop'})
         abort(404)
+
+    @app.post('/api/pad')
+    def pad():
+        if pad_update is None:
+            return jsonify({'ok': False, 'error': 'no browser pad'}), 404
+        return jsonify(pad_update(request.get_json(silent=True) or {}, request.remote_addr))
 
     @app.post('/api/home')
     def go_home():
