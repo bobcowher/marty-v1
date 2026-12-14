@@ -354,3 +354,57 @@ def test_phrases_need_two_lists_of_text():
     _, client = app_with(get_phrases=lambda t: {}, set_phrases=lambda *a: None)
     assert client.post('/api/phrases/cup', json={'train': "Grab it"}).status_code == 400
     assert client.post('/api/phrases/cup', json={'train': [1], 'eval': []}).status_code == 400
+
+
+# ---- RUN tab: relayed to the VLA server on lab (2026-12-13) ---------------------------------
+
+def vla_app(reply=None, set_mode=None):
+    sent = []
+
+    def vla(msg):
+        sent.append(msg)
+        return reply or {'ok': True}
+    _, client = app_with(vla=vla, set_mode=set_mode)
+    return client, sent
+
+
+def test_vla_requests_are_relayed_to_lab():
+    client, sent = vla_app()
+    assert client.get('/api/vla/status').get_json() == {'ok': True}
+    client.get('/api/vla/checkpoints')
+    client.post('/api/vla/load', json={'path': '/c/a.pth'})
+    client.post('/api/vla/run', json={'text': ' pick up the cube '})
+    client.post('/api/vla/stop')
+    assert sent == [{'kind': 'status'}, {'kind': 'checkpoints'}, {'kind': 'load', 'path': '/c/a.pth'},
+                    {'kind': 'run', 'text': ' pick up the cube ', 'source': 'station'}, {'kind': 'stop'}]
+
+
+def test_lab_errors_come_back_to_the_page():
+    client, _ = vla_app(reply={'ok': False, 'error': 'lab not answering'})
+    r = client.get('/api/vla/status')
+    assert r.status_code == 200 and r.get_json()['error'] == 'lab not answering'
+
+
+def test_unknown_vla_request_is_404():
+    client, _ = vla_app()
+    assert client.post('/api/vla/checkin', json={'host': 'x'}).status_code == 404
+
+
+def test_no_lab_configured():
+    _, client = app_with()
+    assert client.get('/api/vla/status').get_json() == {'ok': False, 'error': 'no lab configured'}
+
+
+def test_mode_switch_reaches_the_recorder_and_refusals_come_back():
+    modes = []
+
+    def set_mode(mode):
+        if mode == 'run' and modes and modes[-1] == 'busy':
+            raise RuntimeError('a demo is in progress: keep or discard it first')
+        modes.append(mode)
+    client, _ = vla_app(set_mode=set_mode)
+    assert client.post('/api/mode', json={'mode': 'run'}).get_json() == {'ok': True}
+    assert client.post('/api/mode', json={'mode': 'bogus'}).status_code == 400
+    modes.append('busy')
+    r = client.post('/api/mode', json={'mode': 'run'})
+    assert r.status_code == 409 and 'demo is in progress' in r.get_json()['error']

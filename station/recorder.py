@@ -10,6 +10,9 @@ Client pad:
     Back    go home; during a demo, discard it
     D-pad   start or end a fumble (its steps stay out of the action loss)
 
+In run mode (the page's RUN tab) Start is ignored, so no demo starts while a policy may be
+driving; the pad still drives and Back still homes.
+
 Between demos (idle) the pad drives the arm without recording, with main.py's robot pad
 still overriding it. A pad at rest sends nothing (one stop when it lets go), so an idle
 station leaves the arm free for another client such as a policy. Nothing is sent while a
@@ -59,6 +62,15 @@ class DemoRecorder:
         self.ticks = 0
         self._dpad_held = False
         self._driving = False     # the idle pad's last action moved the arm
+        self.run_mode = False     # the page is on its RUN tab: the pad can't start demos
+
+    def set_mode(self, mode):
+        """'record' or 'run' (the page's tab). Run is refused while a demo is in progress."""
+        if mode not in ('record', 'run'):
+            raise ValueError(f"mode is 'record' or 'run', not {mode!r}")
+        if mode == 'run' and self.mode != 'idle':
+            raise RuntimeError("a demo is in progress: keep or discard it first")
+        self.run_mode = mode == 'run'
 
     def status(self):
         return {'phase': self.mode, 'episode': self.last_episode,
@@ -93,7 +105,7 @@ class DemoRecorder:
         self._drive(self._pad_action(pad_state))  # between demos the pad just drives
         if phase == 'recording' and session.get('episode', 0) > self.last_episode:
             self._begin(session)
-        elif self.pad.pressed('Start') and phase == 'idle':
+        elif self.pad.pressed('Start') and phase == 'idle' and not self.run_mode:
             self.env.send_session('start')
         elif self.pad.pressed('Back'):
             self.env.request_home()

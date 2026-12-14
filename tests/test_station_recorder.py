@@ -404,3 +404,39 @@ def test_review_sends_no_actions(rig):
     rec.tick()
     rec.tick()
     assert len(env.acts) == sent
+
+
+# ---- RUN tab (2026-12-13): the pad can't start demos while a policy may be running ----------
+
+def test_run_mode_ignores_start(rig):
+    env, pad, rec, _ = rig
+    rec.set_mode('run')
+    press(pad, rec, 'Start')
+    assert env.sessions() == []
+    rec.set_mode('record')
+    press(pad, rec, 'Start')
+    assert env.sessions() == ['start']
+
+
+def test_run_mode_still_drives_and_homes(rig):
+    env, pad, rec, _ = rig
+    rec.set_mode('run')
+    pad.move()
+    rec.tick()
+    assert env.acts and env.acts[-1].any()
+    press(pad, rec, 'Back')
+    assert env.calls.count('home') == 1
+
+
+def test_switching_to_run_mid_demo_is_refused(rig):
+    env, pad, rec, _ = rig
+    start_demo(env, pad, rec)
+    with pytest.raises(RuntimeError):
+        rec.set_mode('run')
+    assert rec.run_mode is False
+
+
+def test_unknown_mode_is_refused(rig):
+    _, _, rec, _ = rig
+    with pytest.raises(ValueError):
+        rec.set_mode('drive')

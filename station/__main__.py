@@ -7,14 +7,17 @@ import argparse
 import os
 
 from station.app import create_app
+from vla_server.cli import DEFAULT_LAB, request
 from station.control import ControlLoop, SnapshotPad
 from station.recorder import DemoRecorder, git_commit
 
 CONTROL_HZ = 20
 
 
-def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0.0, robot='marty'):
-    """(Flask app, ControlLoop) on one Marty connection. The loop isn't started."""
+def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0.0, robot='marty',
+                 lab=None):
+    """(Flask app, ControlLoop) on one Marty connection. The loop isn't started.
+    lab: the VLA server's host:port for the RUN tab (None: the tab says no lab)."""
     from marty_gym.env import MartyEnv
     import marty_v1_data
     from marty_v1_data.phrases import read_phrases, write_phrases
@@ -39,7 +42,8 @@ def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0
     app = create_app(marty, pad_info=pad.info, video_min_gap_s=video_min_gap_s,
                      stats=lambda: summarize(root), rename=rename,
                      get_phrases=lambda task: read_phrases(task_dir(task)),
-                     set_phrases=lambda task, train, eval_: write_phrases(task_dir(task), train, eval_))
+                     set_phrases=lambda task, train, eval_: write_phrases(task_dir(task), train, eval_),
+                     vla=(lambda msg: request(lab, msg)) if lab else None, set_mode=recorder.set_mode)
     return app, ControlLoop(recorder, hz=CONTROL_HZ, robot=robot)
 
 
@@ -49,6 +53,7 @@ def main():
     parser.add_argument('--port', type=int, default=8090, help="web page port on this machine")
     parser.add_argument('--root', default='dataset', help="where demo shards go")
     parser.add_argument('--no-gripper', action='store_true', help="the gripper is out: its action stays 0")
+    parser.add_argument('--lab', default=DEFAULT_LAB, help="the VLA server (host:port) for the RUN tab")
     parser.add_argument('--video-fps', type=float, default=0,
                         help="cap the page's video (0 = every frame; ~10 when running on marty)")
     args = parser.parse_args()
@@ -62,7 +67,7 @@ def main():
     pad = Pad(wait=False)
     app, loop = make_station(marty, pad, root=args.root, no_gripper=args.no_gripper,
                              video_min_gap_s=1.0 / args.video_fps if args.video_fps else 0.0,
-                             robot=args.robot)
+                             robot=args.robot, lab=args.lab)
     loop.start()
     print(f"Station for {args.robot}: http://localhost:{args.port}")
     try:
