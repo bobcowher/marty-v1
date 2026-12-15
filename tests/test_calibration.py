@@ -335,3 +335,35 @@ def test_tilt_past_home_with_the_spinner_home_follows_the_normal_order():
     arm = make_arm([-1, -1, 3875 + 200, tilt_raw(-80), 0], WRIST_CAL)   # elbow out, spinner home
     a = arm.home_action()
     assert a[2] != 0 and a[3] == 0                          # elbow before tilt, as HOME_ORDER says
+
+
+# A failed grasp can leave the gripper pressed on the table, and then the spinner can't turn
+# (Robert 2026-12-14): before the spinner homes, a shoulder leaning forward past 20 deg comes
+# back to 20, lifting the gripper off.
+SHOULDER_CAL = {1: {'zero_raw': 919, 'home': -22.3}, 2: {'zero_raw': 3875, 'home': 0.0},
+                3: {'zero_raw': 1000, 'home': -51.9}, 4: {'zero_raw': 0, 'home': 0}}
+
+
+def shoulder_raw(deg):
+    return round(919 + robot.ANGLE_SIGN[1] * deg * DEG) % 4096
+
+
+def test_home_pulls_a_forward_shoulder_back_before_the_spinner():
+    arm = make_arm([-1, shoulder_raw(38), 3875, tilt_raw(-80), 300], SHOULDER_CAL)
+    assert arm.joint_pos()[1] == pytest.approx(38, abs=0.1)
+    a = arm.home_action()
+    assert a[4] == 0 and a[3] == 0 and a[2] == 0
+    assert np.sign(a[1]) == -robot.ACTION_SIGN[1]          # back, toward negative
+
+
+def test_shoulder_back_past_the_clearance_goes_on_to_the_wrist():
+    arm = make_arm([-1, shoulder_raw(19), 3875, tilt_raw(-80), 300], SHOULDER_CAL)
+    a = arm.home_action()
+    assert a[1] == 0 and np.sign(a[3]) == robot.ACTION_SIGN[3]
+
+
+def test_forward_shoulder_with_the_spinner_home_follows_the_normal_order():
+    arm = make_arm([-1, shoulder_raw(38), 3875, tilt_raw(-51.9), 0], SHOULDER_CAL)
+    a = arm.home_action()
+    assert np.sign(a[1]) == -robot.ACTION_SIGN[1]          # shoulder is next in HOME_ORDER anyway
+    assert a[1] == pytest.approx(-robot.ACTION_SIGN[1] * robot.HOME_MAX_SPEED)  # all the way home, not to 20
