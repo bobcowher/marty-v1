@@ -94,7 +94,8 @@ def test_station_refuses_phrases_for_a_task_that_is_not_there(tmp_path):
 def test_station_takes_a_browser_pad(tmp_path):
     from station.browser_pad import BrowserPad
     marty = FakeMarty()
-    app, loop = make_station(marty, NoPad(), root=str(tmp_path), browser_pad=BrowserPad())
+    app, loop = make_station(marty, root=str(tmp_path))   # the browser's pad is the station's pad
+    assert isinstance(loop.recorder.pad._pad, BrowserPad)
     client = app.test_client()
     reply = client.post('/api/pad', json={'browser': 'tab1', 'name': 'Pad', 'axes': [0, 0, 0, 0],
                                           'buttons': {}, 'pressed': [], 'dpad': [0, 0]}).get_json()
@@ -176,3 +177,11 @@ def test_on_this_machine_means_loopback_or_our_own_address():
     def unresolvable(h):
         raise OSError('Name or service not known')
     assert not on_this_machine('lab.local:5570', resolve=unresolvable, mine=lambda lab: '192.168.1.58')
+
+
+def test_the_station_has_no_usb_pad_option():
+    # Pads come through the browser only: polling for a USB pad froze lab's station 0.4 s
+    # every 5 s (an SDL rescan as the station user), stopping the arm (2026-12-14)
+    import subprocess, sys
+    out = subprocess.run([sys.executable, '-m', 'station', '--help'], capture_output=True, text=True).stdout
+    assert 'usb' not in out.lower() and '--robot' in out

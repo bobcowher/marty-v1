@@ -39,7 +39,7 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     vla(msg): one request to the VLA server on lab, its reply (vla_server.cli.request).
     set_mode('record' | 'run'): the recorder's mode; raises RuntimeError mid-demo.
     home(): send the arm home, as the pad's Back does; raises RuntimeError mid-demo.
-    pad_update(msg, host): one update from the page's pad (station.browser_pad.PadSwitch.update)."""
+    pad_update(msg, host): one update from the page's pad (station.browser_pad.BrowserPad.update)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
 

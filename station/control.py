@@ -39,7 +39,7 @@ class SnapshotPad:
 
     def info(self):
         """pad_info() of the last read, or None before the first; plus where the pad is
-        (PadSwitch.where) when the pad can say."""
+        (BrowserPad.where) when the pad can say."""
         if self._last is None:
             return None
         info = pad_info(self._last, getattr(self._pad, 'name', None))

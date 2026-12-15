@@ -1042,8 +1042,7 @@ if (canReadPads) {
 function renderPadWhere(p) {
   const w = $('pad-where');
   let text = '', wait = false;
-  if (p && p.where === 'station') text = '· PLUGGED INTO THE STATION';
-  else if (p && p.where === 'browser' && p.browser === BROWSER_ID) text = '· THIS BROWSER';
+  if (p && p.where === 'browser' && p.browser === BROWSER_ID) text = '· THIS BROWSER';
   else if (p && p.where === 'browser' && p.connected) text = `· IN USE ON ${p.host}`;
   else if (!canReadPads) { text = "· THIS BROWSER CAN'T READ PADS HERE: USE CHROME"; wait = true; }
   else if (myPad.unknown) { text = `· PAD NOT RECOGNISED: ${myPad.unknown}`; wait = true; }

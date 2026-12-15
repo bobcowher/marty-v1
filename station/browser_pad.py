@@ -126,55 +126,10 @@ class BrowserPad:
         with self._lock:
             return None if self.holder is None else f"{self._pad_name} on {self.holder_host}"
 
-
-class PadSwitch:
-    """The station's one pad: the USB pad while it is plugged in, else the browser's.
-    The recorder sees one pad; presses and rumble go to whichever is driving, and a switch
-    drops the other's pending presses (a Start from the old pad must not fire)."""
-
-    def __init__(self, usb, browser):
-        self.usb = usb            # a pygame_controllers.Pad, or None (--no-usb-pad)
-        self.browser = browser    # a BrowserPad
-        self._usb_live = False    # the USB pad was connected at the last read
-
-    def _active(self):
-        return self.usb if self._usb_live else self.browser
-
-    def read(self):
-        state = self.usb.read() if self.usb is not None else None
-        live = bool(state is not None and state.connected)
-        if live != self._usb_live:
-            (self.browser if live else self.usb).clear_presses()
-            self._usb_live = live
-        return state if live else self.browser.read()
-
-    def update(self, msg, host):
-        """A page's pad update: refused while the USB pad drives."""
-        if self._usb_live:
-            return {'ok': True, 'driving': False, 'buzz': 0}
-        return self.browser.update(msg, host)
-
-    def pressed(self, name):
-        return self._active().pressed(name)
-
-    def clear_presses(self):
-        self._active().clear_presses()
-
-    def buzz(self, *args, **kwargs):
-        self._active().buzz(*args, **kwargs)
-
-    @property
-    def name(self):
-        return self._active().name
-
-    @property
-    def quit_requested(self):
-        return bool(self.usb is not None and self.usb.quit_requested)
-
     def where(self):
-        """Which pad drives, for the page: the station's USB pad, a browser (id and host), or none."""
-        if self._usb_live:
-            return {'where': 'station'}
-        if self.browser.holder is not None:
-            return {'where': 'browser', 'browser': self.browser.holder, 'host': self.browser.holder_host}
-        return {'where': None}
+        """Which browser drives, for the page: its id and host, or none."""
+        with self._lock:
+            if self.holder is None:
+                return {'where': None}
+            return {'where': 'browser', 'browser': self.holder, 'host': self.holder_host}
+

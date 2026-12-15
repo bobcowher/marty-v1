@@ -127,73 +127,12 @@ def test_coming_back_after_a_gap_waits_for_center(pad):
     assert p.read().ready is False and p.read().left_x == 0
 
 
-# ---- PadSwitch: the USB pad first, else the browser's -------------------------------------------
-from pygame_controllers.state import State  # noqa: E402
+# ---- where: what the page shows next to STATION PAD --------------------------------------------
 
-from station.browser_pad import PadSwitch  # noqa: E402
-
-
-class FakeUsb:
-    name = 'Logitech Dual Action'
-    quit_requested = False
-
-    def __init__(self, connected=True):
-        self.state = State(connected=connected, ready=connected)
-        self.presses, self.buzzes = set(), []
-
-    def read(self):
-        return self.state
-
-    def pressed(self, name):
-        if name in self.presses:
-            self.presses.discard(name)
-            return True
-        return False
-
-    def clear_presses(self):
-        self.presses.clear()
-
-    def buzz(self, pulses=1, **_):
-        self.buzzes.append(pulses)
-
-
-def switch(usb_connected=True):
-    clock = Clock()
-    usb, browser = FakeUsb(usb_connected), BrowserPad(clock=clock)
-    return PadSwitch(usb, browser), usb, browser
-
-
-def test_usb_pad_wins_while_connected():
-    sw, usb, _ = switch()
-    sw.read()
-    assert sw.update(msg(axes=(0.9, 0, 0, 0)), 'h')['driving'] is False
-    assert sw.read() is usb.state
-    assert sw.where() == {'where': 'station'}
-    sw.buzz(2)
-    assert usb.buzzes == [2]
-
-
-def test_browser_pad_when_usb_unplugged():
-    sw, _, _ = switch(usb_connected=False)
-    sw.read()
-    assert sw.update(msg('a'), '10.0.0.5')['driving'] is True
-    assert sw.read().connected
-    assert sw.where() == {'where': 'browser', 'browser': 'a', 'host': '10.0.0.5'}
-    assert sw.name == 'Logitech Dual Action on 10.0.0.5'
-
-
-def test_usb_pad_takes_over_and_drops_browser_presses():
-    sw, usb, _ = switch(usb_connected=False)
-    sw.read()
-    sw.update(msg(pressed=['Start']), 'h')
-    usb.state = State(connected=True, ready=True)   # plugged in
-    sw.read()
-    assert sw.pressed('Start') is False
-
-
-def test_no_usb_pad_at_all():
-    sw = PadSwitch(None, BrowserPad(clock=Clock()))
-    assert sw.read().connected is False and sw.where() == {'where': None}
-    assert sw.update(msg(pressed=['Back']), 'h')['driving'] is True
-    assert sw.read().connected and sw.pressed('Back') is True
-    assert sw.quit_requested is False
+def test_where_names_the_browser_driving():
+    pad = BrowserPad(clock=Clock())
+    assert pad.where() == {'where': None}
+    pad.update(msg(browser='a'), '10.0.0.5')
+    assert pad.where() == {'where': 'browser', 'browser': 'a', 'host': '10.0.0.5'}
+    pad.update({'browser': 'a', 'connected': False}, '10.0.0.5')
+    assert pad.where() == {'where': None}

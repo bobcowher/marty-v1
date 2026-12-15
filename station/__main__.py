@@ -1,9 +1,9 @@
 """Run the station: python -m station --robot marty.local  (or ./station.sh)
 
 Serves the HUD on http://localhost:8090, drives marty from a pad, and records demos to
---root. The pad is one plugged into this machine or, when none is, one on the machine
-showing the page (Chrome's Gamepad API; --no-usb-pad to use only that). Starts without
-a pad (the page still works); plug one in any time.
+--root. The pad is the one on the machine showing the page (Chrome's Gamepad API), local
+or not; the station never polls for USB pads itself (an SDL rescan froze lab's station
+0.4 s every 5 s, 2026-12-14). Starts without a pad; plug one in any time.
 
 It also relays marty (station/relay.py): programs on this machine, like the VLA server,
 connect here as if it were marty, so marty's WiFi carries one camera stream. While marty
@@ -15,7 +15,7 @@ import socket
 import threading
 
 from station.app import create_app
-from station.browser_pad import BrowserPad, PadSwitch
+from station.browser_pad import BrowserPad
 from vla_server.cli import DEFAULT_LAB, request
 from station.control import ControlLoop, SnapshotPad, say
 from station.recorder import DemoRecorder, git_commit
@@ -24,17 +24,15 @@ from vla_server.checkin import address_toward, checkin_loop
 CONTROL_HZ = 20
 
 
-def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0.0, robot='marty',
-                 lab=None, browser_pad=None):
+def make_station(marty, pad=None, root='dataset', no_gripper=False, video_min_gap_s=0.0, robot='marty',
+                 lab=None):
     """(Flask app, ControlLoop) on one Marty connection. The loop isn't started.
     lab: the VLA server's host:port for the RUN tab (None: the tab says no lab).
-    pad: the USB pad, or None. browser_pad: a BrowserPad, so the page's pad can drive
-    (station/browser_pad.py); the USB pad wins while it is plugged in."""
+    pad: a BrowserPad (the default: the page's pad drives, station/browser_pad.py)."""
     from marty_gym.env import MartyEnv
     import marty_v1_data
     from marty_v1_data import Dataset
-    switch = PadSwitch(pad, browser_pad) if browser_pad is not None else None
-    pad = SnapshotPad(switch or pad)
+    pad = SnapshotPad(BrowserPad() if pad is None else pad)
     env = MartyEnv(marty, control_hz=CONTROL_HZ)
     recorder = DemoRecorder(env, pad, root=root, no_gripper=no_gripper,
                             data_commit=git_commit(os.path.dirname(marty_v1_data.__file__)))
@@ -50,7 +48,7 @@ def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0
                      stats=dataset.summary, rename=rename,
                      get_phrases=dataset.phrases, set_phrases=dataset.set_phrases,
                      vla=(lambda msg: request(lab, msg)) if lab else None, set_mode=recorder.set_mode,
-                     home=recorder.request_home, pad_update=switch.update if switch else None)
+                     home=recorder.request_home, pad_update=getattr(pad, 'update', None))
     return app, ControlLoop(recorder, hz=CONTROL_HZ, robot=robot)
 
 
@@ -95,20 +93,14 @@ def main():
     parser.add_argument('--lab', default=DEFAULT_LAB, help="the VLA server (host:port) for the RUN tab")
     parser.add_argument('--no-relay', action='store_true',
                         help="don't serve marty's ports here (a second station on this machine)")
-    parser.add_argument('--no-usb-pad', action='store_true',
-                        help="ignore pads plugged into this machine: only a browser's pad drives")
     parser.add_argument('--video-fps', type=float, default=0,
                         help="cap the page's video (0 = every frame; ~10 when running on marty)")
     args = parser.parse_args()
 
-    os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')  # the pad needs no window
-    os.environ.setdefault('SDL_NO_SIGNAL_HANDLERS', '1')  # else SDL eats Ctrl+C and SIGTERM
-    from pygame_controllers import Pad
     from marty_client import Marty
 
     marty = Marty(args.robot, role='station')
-    pad = None if args.no_usb_pad else Pad(wait=False)
-    app, loop = make_station(marty, pad, root=args.root, no_gripper=args.no_gripper, browser_pad=BrowserPad(),
+    app, loop = make_station(marty, root=args.root, no_gripper=args.no_gripper,
                              video_min_gap_s=1.0 / args.video_fps if args.video_fps else 0.0,
                              robot=args.robot, lab=args.lab)
     relay = None if args.no_relay else start_relay(marty, args.robot, args.lab)
