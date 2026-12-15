@@ -39,6 +39,7 @@ class Voice:
         return True
 
     def speak(self, text):
+        self._log(f"VOICE: saying {text!r}")
         self._say(text)
 
 

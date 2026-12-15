@@ -8,11 +8,10 @@ import time
 import types
 
 import pytest
-import zmq
 
 from voice.ear import CHUNK, RATE, Ear, Mic, arecord
 from voice.link import VoicePublisher
-from voice.serve import REPLY, published, serve
+from voice.serve import REPLY, Voice, published, serve
 
 
 # ---- Ear --------------------------------------------------------------------------------------
@@ -157,15 +156,19 @@ def test_serve_ends_when_the_mic_does_so_systemd_restarts_it():
 
 
 def test_published_lists_what_main_py_sent_since_last_asked():
-    ctx = zmq.Context.instance()
-    probe = ctx.socket(zmq.PUB)
-    port = probe.bind_to_random_port('tcp://127.0.0.1')
-    probe.close(0)
-    pub = VoicePublisher(port)
-    due = published(port)
+    pub = VoicePublisher(0)   # picks a free port
+    due = published(pub.port)
     time.sleep(0.3)   # a SUB connects on its own time
     pub.say('Base joint home')
     pub.say('Elbow joint min limit')
     time.sleep(0.3)
     assert due() == ['Base joint home', 'Elbow joint min limit']
     assert due() == []
+
+
+def test_voice_logs_what_it_hears_and_what_it_says():
+    said, log = [], []
+    v = Voice(FakeEar({b'wake': 0.91}), said.append, log=log.append)
+    assert v.hear(b'quiet') is False and v.hear(b'wake') is True
+    assert said == [REPLY]
+    assert log == ["VOICE: heard 'marty' (0.91)", "VOICE: saying 'Hello.'"]
