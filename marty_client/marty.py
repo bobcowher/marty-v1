@@ -27,6 +27,27 @@ RATE_WINDOW = 30     # frame arrivals used for frame_rate()
 NOT_RESPONDING = {'ok': False, 'error': 'main.py not responding'}
 
 
+HEARTBEAT_IVL_MS = 1000     # receive-only sockets ping marty this often...
+HEARTBEAT_TIMEOUT_MS = 3000 # ...and redial when no reply comes for this long
+
+
+def subscriber(ctx, addr, rcvhwm=None):
+    """A SUB socket on addr taking every message, that redials a dead link.
+
+    A SUB never sends, so a link to a marty that lost power (no FIN) looks open forever:
+    the station sat 'lost' 20 hours on one while its PUSH had long reconnected (2026-12-14).
+    ZMTP heartbeats make it ping, and drop the link when the pings go unanswered."""
+    s = ctx.socket(zmq.SUB)
+    s.setsockopt(zmq.SUBSCRIBE, b'')
+    s.setsockopt(zmq.LINGER, 0)
+    s.setsockopt(zmq.HEARTBEAT_IVL, HEARTBEAT_IVL_MS)
+    s.setsockopt(zmq.HEARTBEAT_TIMEOUT, HEARTBEAT_TIMEOUT_MS)
+    if rcvhwm is not None:
+        s.setsockopt(zmq.RCVHWM, rcvhwm)
+    s.connect(addr)
+    return s
+
+
 def zmq_request(addr, msg, timeout_s, timeout_reply):
     """One JSON request to a REP socket at addr; its reply, or a copy of timeout_reply.
     A fresh REQ socket each call: thread-safe, and a missed reply can't wedge it."""
@@ -81,10 +102,7 @@ class Marty:
         self.client_name = client_name or f"{role}@{socket.gethostname()}:{os.getpid()}"
         self._command_addr = f"tcp://{host}:{command_port}"
         ctx = zmq.Context.instance()
-        self._sub = ctx.socket(zmq.SUB)
-        self._sub.setsockopt(zmq.SUBSCRIBE, b'')
-        self._sub.setsockopt(zmq.LINGER, 0)
-        self._sub.connect(f"tcp://{host}:{state_port}")
+        self._sub = subscriber(ctx, f"tcp://{host}:{state_port}")
         self._push = ctx.socket(zmq.PUSH)
         self._push.setsockopt(zmq.LINGER, 0)
         self._push.setsockopt(zmq.SNDHWM, 10)
@@ -92,11 +110,7 @@ class Marty:
         # delivered on reconnect would move the arm on commands nobody is giving now
         self._push.setsockopt(zmq.IMMEDIATE, 1)
         self._push.connect(f"tcp://{host}:{control_port}")
-        self._cam = ctx.socket(zmq.SUB)
-        self._cam.setsockopt(zmq.SUBSCRIBE, b'')
-        self._cam.setsockopt(zmq.LINGER, 0)
-        self._cam.setsockopt(zmq.RCVHWM, 2)
-        self._cam.connect(f"tcp://{host}:{camera_port}")
+        self._cam = subscriber(ctx, f"tcp://{host}:{camera_port}", rcvhwm=2)
         self._seq = 0
         self._lock = threading.Condition()
         self._state = None
