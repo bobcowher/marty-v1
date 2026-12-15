@@ -53,7 +53,7 @@ def test_ear_hears_only_the_wake_word_with_its_confidence():
                      '{"text":"marty","result":[{"word":"marty","conf":0.83}]}'])
     ear = Ear(model_dir='model', lib=vosk)
     assert ear.feed(b'a') is None and ear.feed(b'b') is None
-    assert ear.feed(b'c') == pytest.approx(0.83)
+    assert ear.feed(b'c') == 'marty' and ear.conf == pytest.approx(0.83)
     assert vosk.fed == [b'a', b'b', b'c']
     assert vosk.built == {'model': 'model', 'rate': RATE, 'grammar': ['marty', '[unk]']}
     assert CHUNK == 3200   # 0.2 s of 16 kHz 16-bit mono
@@ -100,11 +100,11 @@ def test_arecord_runs_the_webcam_mic_at_16_khz_mono():
 
 class FakeEar:
     def __init__(self, hits):
-        self.hits, self.fed, self.wake = hits, [], 'marty'
+        self.hits, self.fed, self.conf = hits, [], 0.91
 
     def feed(self, chunk):
         self.fed.append(chunk)
-        return self.hits.get(chunk)
+        return 'marty' if chunk in self.hits else None
 
 
 def run_until_closed(mic, w, step):

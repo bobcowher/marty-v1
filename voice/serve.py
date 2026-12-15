@@ -18,6 +18,7 @@ import zmq
 
 import voice
 from .ear import Ear, WAKE, arecord
+from .commands import CONTROL, STATION
 from .link import PORT
 
 REPLY = 'Hello.'
@@ -31,10 +32,10 @@ class Voice:
 
     def hear(self, chunk):
         """Feed the mic; True if the wake word was heard (and answered)."""
-        conf = self.ear.feed(chunk)
-        if conf is None:
+        word = self.ear.feed(chunk)
+        if word is None:
             return False
-        self._log(f"VOICE: heard {self.ear.wake!r} ({conf:.2f})")
+        self._log(f"VOICE: heard {word!r} ({self.ear.conf:.2f})")
         self.speak(self.reply)
         return True
 
@@ -58,8 +59,10 @@ def published(port=PORT):
     return due
 
 
-def serve(ear, mic, say, texts, reply=REPLY, warm=(), log=print):
-    """Listen until the mic stops. `texts()` lists lines main.py published since last asked."""
+def serve(ear, mic, say, texts, reply=REPLY, warm=(), log=print, command=None):
+    """Listen until the mic stops. `texts()` lists lines main.py published since last asked.
+    command(mic, say), if given, takes the mic after each wake word (a chime, then a command);
+    otherwise the wake word gets the reply."""
     v = Voice(ear, say, reply, log)
 
     def speak(text):
@@ -72,12 +75,25 @@ def serve(ear, mic, say, texts, reply=REPLY, warm=(), log=print):
             speak(text)
         if v.hear(chunk):
             mic.drain()
+            if command is not None:
+                voice.chime()
+                command(mic, v.speak)
+                mic.drain()
 
 
-def main():
+def main(argv=None):
+    import argparse
+
     from core.calibration import PHRASES
-    print(f"VOICE: waiting for {WAKE!r}; speaking what main.py publishes")
-    serve(Ear(), arecord(), voice.say, published(), warm=PHRASES)
+    from .commands import Commander, Transcriber, station_post
+    p = argparse.ArgumentParser(description="marty's voice: wake word, commands, speech")
+    p.add_argument('--station', default=STATION, help="the station (which reaches the policy server)")
+    args = p.parse_args(argv)
+    control = Ear(CONTROL)
+    commander = Commander(Transcriber(), control.in_recording, station_post(args.station))
+    print(f"VOICE: waiting for {WAKE!r}, then a command (stop, home, or anything to do); "
+          f"speaking what main.py publishes")
+    serve(Ear(), arecord(), voice.say, published(), warm=PHRASES, command=commander)
 
 
 if __name__ == '__main__':

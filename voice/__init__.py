@@ -9,6 +9,7 @@ Needs piper-tts, aplay (alsa-utils) and a Piper voice model (MARTY_VOICE_MODEL, 
     python -m piper.download_voices en_US-lessac-medium --data-dir ~/.local/share/piper-voices
 """
 import hashlib
+import io
 import os
 import subprocess
 import wave
@@ -63,3 +64,26 @@ def save_wav(path, audio, rate):
 def say(text):
     """Speak text and block until it finishes."""
     subprocess.run(['aplay', '-q', render(text)], check=False)
+
+
+def chime_wav():
+    """Marty's "go ahead": two notes, as the bytes of a WAV."""
+    rate, n = 22050, 0.12
+    tone = lambda hz, seconds, amp: amp * np.sin(2 * np.pi * hz * np.arange(int(seconds * rate)) / rate)
+    notes = np.concatenate([tone(880, n, 0.4), tone(1320, 2 * n, 0.4)])
+    fade = np.minimum(1, np.arange(len(notes)) / 300, (len(notes) - np.arange(len(notes))) / 300)
+    out = io.BytesIO()
+    with wave.open(out, 'wb') as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
+        w.writeframes((np.clip(notes * fade, -1, 1) * 32767).astype(np.int16).tobytes())
+    return out.getvalue()
+
+
+def chime():
+    """Play the go-ahead chime; blocks until it finishes."""
+    path = os.path.join(CACHE_DIR, 'chime.wav')
+    if not os.path.exists(path):
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(path, 'wb') as f:
+            f.write(chime_wav())
+    subprocess.run(['aplay', '-q', path], check=False)

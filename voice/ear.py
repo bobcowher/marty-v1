@@ -16,20 +16,33 @@ MODEL_DIR = os.path.expanduser('~/.local/share/vosk/vosk-model-small-en-us-0.15'
 
 
 class Ear:
+    """Hears one of a few words (the wake word; or the control words) and nothing else."""
+
     def __init__(self, wake=WAKE, model_dir=MODEL_DIR, lib=None):
         if lib is None:
             import vosk as lib
         lib.SetLogLevel(-1)
-        self.wake = wake
-        self._rec = lib.KaldiRecognizer(lib.Model(model_dir), RATE, json.dumps([wake, '[unk]']))
+        self.words = (wake,) if isinstance(wake, str) else tuple(wake)
+        self.conf = None   # confidence of the last word heard
+        self._rec = lib.KaldiRecognizer(lib.Model(model_dir), RATE, json.dumps([*self.words, '[unk]']))
         self._rec.SetWords(True)
 
     def feed(self, chunk):
-        """Confidence (0..1) if the utterance that just ended was the wake word, else None."""
+        """The word heard if the utterance that just ended was one of them, else None."""
         if not self._rec.AcceptWaveform(chunk):
             return None
         words = json.loads(self._rec.Result()).get('result') or []
-        return next((w['conf'] for w in words if w['word'] == self.wake), None)
+        hit = next((w for w in words if w['word'] in self.words), None)
+        if hit is not None:
+            self.conf = hit['conf']
+        return hit['word'] if hit else None
+
+    def in_recording(self, audio):
+        """The words heard in a finished recording (a fresh listen each time)."""
+        self._rec.Reset()
+        heard = [w for i in range(0, len(audio), CHUNK) if (w := self.feed(audio[i:i + CHUNK]))]
+        self._rec.Reset()
+        return heard
 
 
 class Mic:
