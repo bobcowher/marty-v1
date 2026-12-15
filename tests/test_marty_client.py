@@ -5,6 +5,7 @@ import numpy as np
 import zmq
 
 from marty_client import Marty
+from marty_client.marty import zmq_request
 from marty_gym.env import MartyEnv
 from test_marty_env import NAME, FakeRobot
 
@@ -113,3 +114,25 @@ def test_default_client_name_is_unique_per_process():
     finally:
         m.close()
         s.close()
+
+
+def test_a_request_is_not_held_up_by_a_host_that_does_not_resolve():
+    # With marty off, zmq's one I/O thread per context spends 5 s a try looking up
+    # marty.local; requests to lab shared it and timed out (station on lab, 2026-12-15).
+    server = zmq.Context()
+    rep = server.socket(zmq.REP)
+    port = rep.bind_to_random_port('tcp://127.0.0.1')
+
+    def answer():
+        if rep.poll(8000):
+            rep.recv()
+            rep.send_json({'ok': True})
+    t = threading.Thread(target=answer, daemon=True)
+    t.start()
+    late = {'ok': False}
+    try:
+        zmq_request('tcp://nosuchhost.local:5557', {}, 0.1, late)   # a command to marty
+        assert zmq_request(f'tcp://127.0.0.1:{port}', {}, 2.0, late) == {'ok': True}
+    finally:
+        t.join(9)
+        rep.close(0)

@@ -48,10 +48,23 @@ def subscriber(ctx, addr, rcvhwm=None):
     return s
 
 
+_request_contexts = {}   # addr -> zmq context
+_request_contexts_lock = threading.Lock()
+
+
+def _request_context(addr):
+    """A zmq context per address. A context has one I/O thread, and looking up a host that
+    is off (marty.local) holds it 5 s a try: sharing one made lab look down with marty."""
+    with _request_contexts_lock:
+        if addr not in _request_contexts:
+            _request_contexts[addr] = zmq.Context()
+        return _request_contexts[addr]
+
+
 def zmq_request(addr, msg, timeout_s, timeout_reply):
     """One JSON request to a REP socket at addr; its reply, or a copy of timeout_reply.
     A fresh REQ socket each call: thread-safe, and a missed reply can't wedge it."""
-    s = zmq.Context.instance().socket(zmq.REQ)
+    s = _request_context(addr).socket(zmq.REQ)
     s.setsockopt(zmq.LINGER, 0)
     try:
         s.connect(addr)
