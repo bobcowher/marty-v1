@@ -136,7 +136,8 @@ def test_start_relay_checks_in_while_marty_is_up():
     assert relay.started and relay.robot == 'marty.local'
     assert done.wait(2)
     lab, host, up = calls[0]
-    assert (lab, host) == ('lab.local:5570', None) and up() is True
+    assert (lab, host) == ('lab.local:5570', '127.0.0.1') and up() is True  # beside it: loopback, not
+    # whichever of lab's interfaces lab.local resolved to (a Docker bridge once; a change reopens the link)
     marty.age = 3.0
     assert up() is False
 

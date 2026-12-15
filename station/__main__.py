@@ -79,7 +79,7 @@ def start_relay(marty, robot, lab, relay_cls=None, checkin=checkin_loop, here=on
                          "another station? Run with --no-relay") from None
     relay.start()
     if lab and here(lab):
-        threading.Thread(target=checkin, args=(lab, None), daemon=True,
+        threading.Thread(target=checkin, args=(lab, '127.0.0.1'), daemon=True,
                          kwargs={'up': lambda: marty.state_age_s() < MARTY_UP_S, 'log': say}).start()
     return relay
 
