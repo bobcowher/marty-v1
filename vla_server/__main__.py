@@ -11,12 +11,11 @@ import socket
 import sys
 import threading
 
-import zmq
 
 from marty_gym.protocol import INBOX_PORT
 from vla_server.core import VlaServer, is_checkpoint, read_choice
 from vla_server.gpu import check_gpu, use_gpu
-from vla_server.wire import serve
+from vla_server.wire import bind_inbox, serve
 
 
 def open_marty(host):
@@ -100,8 +99,7 @@ def main(argv=None):
     server = VlaServer(open_marty, apply_checkpoint=lambda path: switch(path),
                        checkpoint_dirs=dirs, state_file=state_file)
     switch = AgentSwitcher(server, build=lambda chunk: build_agent(args.vla_repo, chunk))
-    sock = zmq.Context.instance().socket(zmq.REP)
-    sock.bind(f'tcp://*:{args.port}')
+    sock = bind_inbox(args.port)
     stop = threading.Event()
     threading.Thread(target=serve, args=(server, sock, stop), daemon=True).start()
     print(f"VLA server on port {args.port}: loading the policy", flush=True)

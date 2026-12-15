@@ -68,3 +68,19 @@ def test_an_exception_in_handle_is_answered_and_the_inbox_lives_on():
     finally:
         stop.set()
         t.join(2)
+
+
+def test_the_inbox_has_its_own_zmq_context():
+    # marty's sockets use zmq.Context.instance(); its one I/O thread resolves marty.local on
+    # every reconnect, 5 s a try while marty is off, and an inbox sharing it stops answering
+    # (2026-12-14, lab). The inbox gets a context of its own.
+    import zmq
+    from vla_server.wire import bind_inbox
+    sock = bind_inbox(0)
+    try:
+        assert sock.context is not zmq.Context.instance()
+        assert sock.socket_type == zmq.REP
+        assert sock.getsockopt_string(zmq.LAST_ENDPOINT).startswith('tcp://')
+    finally:
+        sock.close(0)
+        sock.context.term()
