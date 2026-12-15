@@ -443,10 +443,12 @@ async function showTab(name) {
   $('arm-panel').hidden = name !== 'hud';
   $('controller-panel').hidden = name !== 'hud';
   $('speaker-panel').hidden = name !== 'hud';
+  $('policy-panel').hidden = name !== 'hud';
   if (name === 'hud') refreshVolume();
   $('record-panel').hidden = name !== 'record';
   $('run-panel').hidden = name !== 'run';
-  if (name === 'run') { refreshCheckpoints(); pollRun(); }
+  if (name === 'run') refreshCheckpoints();
+  if (name !== 'record') pollLab();
 }
 $('tab-hud').onclick = () => showTab('hud');
 $('tab-record').onclick = () => showTab('record');
@@ -497,12 +499,41 @@ function showPathField() {
 $('run-ckpt').onchange = showPathField;
 // A run that finishes training shows up without a reload; never redraw the list under an open menu
 setInterval(() => { if (tab === 'run' && document.activeElement !== $('run-ckpt')) refreshCheckpoints(); }, 30000);
-async function pollRun() {
-  if (tab !== 'run') return;
+async function pollLab() {
   runStatus = await vla('status');
   renderRun();
-  setTimeout(pollRun, 1000);
+  renderSteps();
 }
+(async function labLoop() {  // one loop, however often the tabs change
+  if (tab !== 'record') await pollLab();
+  setTimeout(labLoop, 1000);
+})();
+
+// STEPS PER PLAN lives on lab, so every page and marty's voice share it (20 Hz: 8 steps = 0.4 s)
+let stepsSaving = false;
+function renderSteps() {
+  const st = runStatus || {}, chunk = st.ok && st.model && st.model.chunk_size, box = $('steps');
+  const editing = document.activeElement === box || stepsSaving;
+  $('run-steps-now').textContent = chunk ? `${st.execute_steps} of ${chunk} per plan` : '—';
+  if (!editing) {
+    box.disabled = !chunk || st.state === 'loading';
+    if (chunk) box.value = st.execute_steps;   // lab not answering: keep showing the last known
+  }
+  if (chunk) box.max = chunk;
+  $('steps-hint').textContent = chunk ? `of ${chunk} predicted · ${(Number(box.value) / 20).toFixed(2)} s`
+    : (st.error || 'waiting for lab');
+}
+$('steps').oninput = renderSteps;
+$('steps').onkeydown = e => { if (e.key === 'Enter') $('steps').blur(); };
+$('steps').onchange = async () => {
+  stepsSaving = true;
+  const reply = await vla('settings', { execute_steps: Number($('steps').value) });
+  $('steps-msg').textContent = reply.ok ? `Saved: every run now uses ${reply.execute_steps}, from this page or by voice.`
+    : `Not saved: ${reply.error}`;
+  $('steps-msg').className = 'small ' + (reply.ok ? 'saved' : 'bad');
+  stepsSaving = false;
+  pollLab();
+};
 function renderRun() {
   const st = runStatus || {};
   const up = !!st.ok;
@@ -516,11 +547,6 @@ function renderRun() {
   $('run-model-msg').textContent = m.error || '';
   $('run-model-msg').className = m.error ? 'bad' : '';
   if (up && !m.loading && m.path !== runModelPath) { runModelPath = m.path; refreshCheckpoints(); }
-  // Steps per plan: 1 .. the loaded model's chunk (20 Hz, so 8 steps = 0.4 s)
-  const chunk = m.chunk_size || 8, steps = $('run-steps');
-  steps.max = chunk;
-  if (Number(steps.value) > chunk) steps.value = chunk;
-  $('run-steps-hint').textContent = `of ${chunk} predicted · ${(Number(steps.value) / 20).toFixed(2)} s`;
   const idle = up && st.state === 'idle';
   $('run-load').disabled = !idle;
   $('run-go').disabled = !idle || st.marty !== 'up' || !m.path;
@@ -540,8 +566,7 @@ async function runAction(path, body, msg) {
   $('run-msg').textContent = msg || '';
   const reply = await vla(path, body);
   if (!reply.ok) $('run-msg').textContent = reply.error;
-  runStatus = await vla('status');
-  renderRun();
+  await pollLab();
 }
 $('run-load').onclick = () => {
   const path = $('run-ckpt').value === ADD_NEW ? $('run-path').value.trim() : $('run-ckpt').value;
@@ -551,13 +576,8 @@ $('run-load').onclick = () => {
 $('run-go').onclick = () => {
   const text = $('run-text').value.trim();
   if (!text) { $('run-msg').textContent = 'type a command first'; return; }
-  const steps = Number($('run-steps').value);
-  if (!Number.isInteger(steps) || steps < 1 || steps > Number($('run-steps').max)) {
-    $('run-msg').textContent = `steps per plan: 1-${$('run-steps').max}`; return;
-  }
-  runAction('run', { text, execute_steps: steps });
+  runAction('run', { text });
 };
-$('run-steps').oninput = renderRun;
 $('run-text').onkeydown = e => { if (e.key === 'Enter' && !$('run-go').disabled) $('run-go').onclick(); };
 $('run-stop').onclick = () => runAction('stop', {});
 $('run-home').onclick = async () => {

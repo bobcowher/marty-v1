@@ -132,7 +132,8 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 .gauge.saved { border-color: var(--green); box-shadow: inset 0 0 22px #5dff9c55; }
 
 /* Controller */
-#controller-panel { display: flex; flex-direction: column; padding-top: 22px; }
+#controller-panel { display: flex; flex-direction: column; padding-top: 34px; }
+#controller-panel > .label { right: 112px; }   /* clear of PAIR PAD */
 #pad { width: 100%; flex: 1; min-height: 0; }
 #pad .body { fill: #0a1820; stroke: var(--line); stroke-width: 1.5; }
 #pad .well { fill: #05090d; stroke: #2d7486; }
@@ -202,7 +203,11 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 #run-panel { flex: 1; display: flex; flex-direction: column; gap: 12px; padding-top: 26px; }
 .run-load { display: flex; align-items: center; gap: 12px; }
 .run-steps { display: flex; align-items: center; gap: 12px; }
-#run-steps { width: 5em; }
+#steps { width: 5em; }
+#policy-panel { padding-top: 26px; }
+#steps-msg { margin-top: 6px; }
+#steps-msg.saved { color: var(--green); }
+#steps-msg.bad { color: var(--amber); }
 .run-load button { padding: 8px 18px; }
 #run-model-msg { color: var(--dim); }
 #run-model-msg.bad, #run-msg { color: var(--amber); }
@@ -280,7 +285,7 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
   #record-panel, #run-panel { order: 3; }
   #gauges { order: 4; }
   #arm-panel { order: 5; height: 340px; }
-  #speaker-panel { order: 6; }
+  #policy-panel, #speaker-panel { order: 6; }
   #controller-panel { order: 7; }
   #pad { flex: none; aspect-ratio: 300 / 160; }
 }
@@ -305,7 +310,6 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
   .gauge button { padding: 4px; letter-spacing: 0; }
   #arm-panel { height: 280px; }
   #controller-panel { padding-top: 44px; }
-  #controller-panel > .label { right: 112px; }   /* clear of PAIR PAD */
   #prompt { flex-wrap: wrap; }
   #prompt-text { font-size: 15px; }
   .readout dd { overflow-wrap: anywhere; min-width: 0; }

@@ -110,6 +110,7 @@
         <dt>MARTY</dt><dd id="run-marty">—</dd>
         <dt>STATE</dt><dd id="run-state">—</dd>
         <dt>MODEL</dt><dd id="run-model">—</dd>
+        <dt>STEPS</dt><dd id="run-steps-now" title="Set on the CONFIGURATION tab">—</dd>
       </dl>
       <label class="field">CHECKPOINT
         <select id="run-ckpt"></select>
@@ -118,9 +119,6 @@
         <input id="run-path" type="text" placeholder="/home/…/checkpoints/something.pth" autocomplete="off" spellcheck="false">
       </label>
       <div class="run-load"><button id="run-load">LOAD</button> <span id="run-model-msg"></span></div>
-      <label class="field">STEPS PER PLAN
-        <span class="run-steps"><input id="run-steps" type="number" min="1" max="8" step="1" value="8"> <span id="run-steps-hint" class="dim"></span></span>
-      </label>
       <label class="field">COMMAND
         <input id="run-text" type="text" maxlength="200" placeholder="pick up the orange cube" autocomplete="off">
       </label>
@@ -132,6 +130,15 @@
       </dl>
       <div class="pad-help dim">The pad still drives and BACK still homes; START won't begin a demo on this tab.
         marty's own pad always wins.</div>
+    </section>
+
+    <section id="policy-panel" class="panel">
+      <div class="label">POLICY</div>
+      <label class="field">STEPS PER PLAN
+        <span class="run-steps"><input id="steps" type="number" inputmode="numeric" min="1" step="1" disabled
+          title="How many of the predicted steps run before the model predicts again"> <span id="steps-hint" class="dim"></span></span>
+      </label>
+      <div id="steps-msg" class="small dim">Used by every run, from this page or by voice.</div>
     </section>
 
     <section id="speaker-panel" class="panel">

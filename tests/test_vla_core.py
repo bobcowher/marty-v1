@@ -5,8 +5,8 @@ import threading
 
 import pytest
 
-from vla_server.core import (GuardedEnv, RunEnded, VlaServer, list_checkpoints, read_choice,
-                             run_command, write_choice)
+from vla_server.core import (GuardedEnv, RunEnded, VlaServer, list_checkpoints, read_state,
+                             run_command, write_state)
 
 STEP_LIMIT = 50
 
@@ -388,11 +388,15 @@ def test_list_checkpoints_newest_first_pth_only(tmp_path):
     assert found[0]['name'] == 'b.pth' and found[0]['size'] == 2
 
 
-def test_choice_round_trips_and_a_missing_file_is_none(tmp_path):
+def test_state_round_trips_and_a_missing_or_broken_file_is_empty(tmp_path):
     state = str(tmp_path / 'deep' / 'server.json')
-    assert read_choice(state) is None
-    write_choice(state, '/x/a.pth')
-    assert read_choice(state) == '/x/a.pth'
+    assert read_state(state) == {}
+    write_state(state, checkpoint='/x/a.pth')
+    write_state(state, execute_steps=12)      # one setting never wipes another
+    assert read_state(state) == {'checkpoint': '/x/a.pth', 'execute_steps': 12}
+    with open(state, 'w') as f:
+        f.write('[]')
+    assert read_state(state) == {}
 
 
 def test_a_fresh_agent_has_no_model_and_runs_are_refused(tmp_path):
@@ -410,7 +414,7 @@ def test_load_applies_the_checkpoint_and_remembers_it(tmp_path):
     settle(server)
     assert applied == [path]
     assert server.handle({'kind': 'status'})['model'] == {'path': path, 'loading': None, 'error': None, 'chunk_size': 8}
-    assert read_choice(state) == path
+    assert read_state(state)['checkpoint'] == path
 
 
 def test_status_says_loading_while_a_checkpoint_loads(tmp_path):
@@ -444,7 +448,7 @@ def test_a_failed_load_puts_the_previous_checkpoint_back(tmp_path):
     assert applied == [good, bad, good]  # weights may be half-written: load the old ones again
     model = server.handle({'kind': 'status'})['model']
     assert model['path'] == good and 'trained on revision 4' in model['error']
-    assert read_choice(state) == good
+    assert read_state(state)['checkpoint'] == good
 
 
 def test_load_refuses_a_path_that_is_not_a_checkpoint(tmp_path):
@@ -474,37 +478,62 @@ def test_checkpoints_request_lists_the_dirs_and_the_loaded_one(tmp_path):
     assert reply['ok'] and [c['path'] for c in reply['checkpoints']] == [new, old]
 
 
-def test_a_run_executes_the_steps_it_asks_for(rig):
-    # play.py's --execute-steps: how much of each predicted chunk runs before predicting again
+def set_steps(server, steps):
+    return server.handle({'kind': 'settings', 'execute_steps': steps})
+
+
+def test_every_run_uses_the_steps_setting_whoever_starts_it(rig):
+    # It used to live in one browser's page, so voice runs never saw it (2026-12-15)
     server, _, _ = rig
     agent = FakeAgent(stop_after=2, chunk_size=32)
     server.set_agent(agent, 'test.pth')
     checkin(server)
-    assert server.handle({'kind': 'run', 'text': 'pick up the cube', 'execute_steps': 16})['ok']
-    finish(server)
-    assert agent.executed == [16]
-    assert server.handle({'kind': 'status'})['last']['execute_steps'] == 16
+    assert server.handle({'kind': 'status'})['execute_steps'] == 8
+    assert set_steps(server, 16) == {'ok': True, 'execute_steps': 16}
+    for source in ('voice', 'station'):
+        assert server.handle({'kind': 'run', 'text': 'a', 'source': source})['ok']
+        finish(server)
+    assert agent.executed == [16, 16]
+    status = server.handle({'kind': 'status'})
+    assert status['execute_steps'] == 16 and status['last']['execute_steps'] == 16
 
 
-def test_a_run_that_names_no_steps_executes_8(rig):
+def test_the_steps_setting_survives_a_restart_and_a_model_load(tmp_path):
+    (path,) = ckpts(tmp_path, 'a.pth')
+    state = str(tmp_path / 'server.json')
+    server = model_server(tmp_path, apply=lambda p: None, state_file=state)
+    server.set_agent(FakeAgent(chunk_size=32))
+    set_steps(server, 20)
+    server.handle({'kind': 'load', 'path': path})
+    settle(server)
+    again = model_server(tmp_path, apply=lambda p: None, state_file=state)
+    again.set_agent(FakeAgent(chunk_size=32))
+    assert again.handle({'kind': 'status'})['execute_steps'] == 20
+
+
+def test_a_model_with_a_shorter_plan_caps_the_steps_without_losing_the_setting(rig):
     server, _, _ = rig
-    agent = FakeAgent(stop_after=2, chunk_size=32)
-    server.set_agent(agent, 'test.pth')
-    checkin(server)
-    assert server.handle({'kind': 'run', 'text': 'a', 'execute_steps': 4})['ok']
-    finish(server)
-    assert run(server)['ok']               # an earlier run's choice doesn't stick
-    finish(server)
-    assert agent.executed == [4, 8]
+    server.set_agent(FakeAgent(chunk_size=32), 'long.pth')
+    set_steps(server, 24)
+    server.set_agent(FakeAgent(chunk_size=16), 'short.pth')
+    assert server.handle({'kind': 'status'})['execute_steps'] == 16
+    server.set_agent(FakeAgent(chunk_size=32), 'long.pth')
+    assert server.handle({'kind': 'status'})['execute_steps'] == 24
 
 
-@pytest.mark.parametrize('steps', [0, 33, -1, 'x', 2.5, True])
+@pytest.mark.parametrize('steps', [0, 33, -1, 'x', 2.5, True, None])
 def test_steps_beyond_the_chunk_are_refused(rig, steps):
     server, _, _ = rig
-    server.set_agent(FakeAgent(stop_after=2, chunk_size=32), 'test.pth')
-    checkin(server)
-    reply = server.handle({'kind': 'run', 'text': 'a', 'execute_steps': steps})
-    assert reply == {'ok': False, 'error': 'execute_steps must be 1-32 for this model'}
+    server.set_agent(FakeAgent(chunk_size=32), 'test.pth')
+    assert set_steps(server, steps) == {'ok': False, 'error': 'steps per plan must be 1-32 for this model'}
+    assert server.handle({'kind': 'status'})['execute_steps'] == 8
+
+
+def test_a_broken_steps_value_on_disk_falls_back_to_8(tmp_path):
+    state = str(tmp_path / 'server.json')
+    write_state(state, execute_steps='lots')
+    server = model_server(tmp_path, apply=lambda p: None, state_file=state)
+    assert server.handle({'kind': 'status'})['execute_steps'] == 8
 
 
 def test_status_says_how_long_the_loaded_model_plans(rig):

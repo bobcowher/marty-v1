@@ -442,12 +442,11 @@ def test_pad_post_without_a_browser_pad_is_404():
     assert client.post('/api/pad', json={'browser': 'a'}).status_code == 404
 
 
-def test_a_run_passes_its_execute_steps_to_lab():
-    # Lab checks the value against the loaded model's chunk, so it goes through as sent
-    client, sent = vla_app(reply={'ok': True})
-    client.post('/api/vla/run', json={'text': 'pick up the cube', 'execute_steps': 16})
+def test_steps_per_plan_is_a_setting_on_lab():
+    client, sent = vla_app(reply={'ok': True, 'execute_steps': 16})
+    assert client.post('/api/vla/settings', json={'execute_steps': 16}).get_json()['execute_steps'] == 16
     client.post('/api/vla/run', json={'text': 'pick up the cube'})
-    assert sent == [{'kind': 'run', 'text': 'pick up the cube', 'source': 'station', 'execute_steps': 16},
+    assert sent == [{'kind': 'settings', 'execute_steps': 16},   # lab checks it against the model
                     {'kind': 'run', 'text': 'pick up the cube', 'source': 'station'}]
 
 

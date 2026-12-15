@@ -13,7 +13,7 @@ import threading
 
 
 from marty_gym.protocol import INBOX_PORT
-from vla_server.core import EXECUTE_STEPS, VlaServer, is_checkpoint, read_choice
+from vla_server.core import EXECUTE_STEPS, VlaServer, is_checkpoint, read_state
 from vla_server.fetch import BEEKEEPER, PROJECT, fetch_loop
 from vla_server.gpu import check_gpu, use_gpu
 from vla_server.wire import bind_inbox, serve
@@ -24,8 +24,8 @@ def open_marty(host):
     return make_env('live', host=host, client_name=f'vla@{socket.gethostname()}')  # as play.py
 
 
-# The chunk size is the checkpoint's own (chunk_size_of); each run sets how much of it to
-# execute (core.EXECUTE_STEPS unless the RUN tab asks for other).
+# The chunk size is the checkpoint's own (chunk_size_of); STEPS PER PLAN (a server
+# setting, core.EXECUTE_STEPS until changed) is how much of it each run executes.
 CHUNK_SIZE = 8
 N_ACTIONS = 6
 
@@ -87,7 +87,7 @@ def main(argv=None):
     p.add_argument('--checkpoint-dir', action='append',
                    help="listed for the RUN tab (repeatable; default: the vla repo's checkpoints/)")
     p.add_argument('--state-file', default='~/.config/marty-vla/server.json',
-                   help='remembers the last checkpoint loaded')
+                   help='remembers the last checkpoint loaded and the settings')
     p.add_argument('--gpu', default='3060', help='part of the card name, as nvidia-smi shows it')
     p.add_argument('--port', type=int, default=INBOX_PORT)
     p.add_argument('--beekeeper', default=BEEKEEPER,
@@ -108,7 +108,7 @@ def main(argv=None):
                          daemon=True).start()
     print(f"VLA server on port {args.port}: loading the policy", flush=True)
 
-    recorded = read_choice(state_file)
+    recorded = read_state(state_file).get('checkpoint')
     first = recorded if is_checkpoint(recorded) else args.checkpoint
     # Built at the first checkpoint's chunk size, so loading it doesn't build a second one
     agent = build_agent(args.vla_repo, chunk_size_of(read_checkpoint(os.path.expanduser(first))) if first else CHUNK_SIZE)

@@ -13,7 +13,7 @@ import traceback
 # MartyEnv's link_ok, which is also false whenever marty's own pad overrides the arm.
 STALE_MS = 1000
 EXECUTE_STEPS = 8  # steps of each predicted chunk run before predicting again, as play.py runs
-                   # it (Agent's own 4 dithers on the arm); a run can ask for others (1..chunk)
+                   # it (Agent's own 4 dithers on the arm); the page's STEPS PER PLAN changes it
 
 
 class RunEnded(Exception):
@@ -86,19 +86,26 @@ def list_checkpoints(dirs):
     return sorted(found.values(), key=lambda c: c['modified'], reverse=True)
 
 
-def read_choice(state_file):
-    """The checkpoint path last loaded, or None."""
+def read_state(state_file):
+    """What the server remembers between starts: {'checkpoint': path, 'execute_steps': n}."""
     try:
         with open(state_file) as f:
-            return json.load(f).get('checkpoint')
-    except (OSError, ValueError, AttributeError):
-        return None
+            state = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return {}
+    return state if isinstance(state, dict) else {}
 
 
-def write_choice(state_file, path):
+def write_state(state_file, **changes):
+    state = {**read_state(state_file), **changes}
     os.makedirs(os.path.dirname(state_file) or '.', exist_ok=True)
-    with open(state_file, 'w') as f:
-        json.dump({'checkpoint': path}, f)
+    with open(state_file + '.part', 'w') as f:
+        json.dump(state, f)
+    os.replace(state_file + '.part', state_file)
+
+
+def is_steps(steps):
+    return type(steps) is int and steps >= 1
 
 
 def is_checkpoint(path):
@@ -114,7 +121,8 @@ class VlaServer:
     and a run in progress ends 'lost marty'. A check-in after that opens a fresh env.
 
     apply_checkpoint(path) loads a checkpoint's weights into the agent (raises if it can't);
-    checkpoint_dirs are listed for the page; the last good load is kept in state_file.
+    checkpoint_dirs are listed for the page; the last good load and the settings are kept in
+    state_file.
     """
 
     def __init__(self, open_env, clock=time.monotonic, checkin_timeout_s=6.0,
@@ -126,6 +134,8 @@ class VlaServer:
         self._dirs = list(checkpoint_dirs)
         self._state_file = state_file
         self._model = {'path': None, 'loading': None, 'error': None}
+        steps = read_state(state_file).get('execute_steps')
+        self._steps = steps if is_steps(steps) else EXECUTE_STEPS   # as set; see _execute_steps
         self._open_env = open_env
         self._clock = clock
         self._timeout = checkin_timeout_s
@@ -143,7 +153,7 @@ class VlaServer:
         kind = request.get('kind')
         handler = {'checkin': self._checkin, 'run': self._start_run, 'stop': self._stop_run,
                    'status': self._status, 'checkpoints': self._checkpoints,
-                   'load': self._start_load}.get(kind)
+                   'load': self._start_load, 'settings': self._settings}.get(kind)
         if handler is None:
             return {'ok': False, 'error': 'unknown request'}
         with self._lock:
@@ -187,10 +197,7 @@ class VlaServer:
             return {'ok': False, 'error': 'no marty'}
         if self._run is not None:
             return {'ok': False, 'error': 'busy'}
-        chunk = self.agent.chunk_size
-        steps = request.get('execute_steps', min(EXECUTE_STEPS, chunk))
-        if type(steps) is not int or not 1 <= steps <= chunk:
-            return {'ok': False, 'error': f'execute_steps must be 1-{chunk} for this model'}
+        steps = self._execute_steps()
         self.agent.execute_steps = steps   # loads are refused mid-run, so this agent runs it
         self._run = {'id': self._next_id, 'text': text, 'source': str(request.get('source', '')),
                      'execute_steps': steps, 'started': time.time(), 'steps': 0, 'result': None}
@@ -199,6 +206,22 @@ class VlaServer:
         self.run_thread = threading.Thread(target=self._run_worker, args=(self._env,), daemon=True)
         self.run_thread.start()
         return {'ok': True, 'id': self._run['id']}
+
+    def _execute_steps(self):
+        """The setting, capped at what the loaded model predicts."""
+        return min(self._steps, self.agent.chunk_size) if self.agent else self._steps
+
+    def _settings(self, request):
+        """Change a setting; every later run uses it, whoever starts it."""
+        if self.agent is None or self._model['loading']:
+            return {'ok': False, 'error': 'loading'}   # the limit is the loaded model's
+        steps, chunk = request.get('execute_steps'), self.agent.chunk_size
+        if not is_steps(steps) or steps > chunk:
+            return {'ok': False, 'error': f'steps per plan must be 1-{chunk} for this model'}
+        self._steps = steps
+        if self._state_file:
+            write_state(self._state_file, execute_steps=steps)
+        return {'ok': True, 'execute_steps': steps}
 
     def _run_worker(self, env):
         def check():
@@ -254,9 +277,9 @@ class VlaServer:
                 except Exception:
                     traceback.print_exc()
                     loaded = None
-        if loaded == path and self._state_file:
-            write_choice(self._state_file, path)
         with self._lock:
+            if loaded == path and self._state_file:
+                write_state(self._state_file, checkpoint=path)
             self._model = {'path': loaded, 'loading': None, 'error': error}
         print(f"LOAD {path}: {error or 'ok'}", flush=True)
 
@@ -268,6 +291,7 @@ class VlaServer:
         state = ('loading' if self.agent is None or self._model['loading'] else 'idle' if self._run is None
                  else 'homing' if self._homing else 'running')
         return {'ok': True, 'marty': 'up' if self._marty_up() else 'down', 'state': state,
+                'execute_steps': self._execute_steps(),
                 'model': {**self._model, 'chunk_size': self.agent.chunk_size if self.agent else None},
                 'run': dict(self._run) if self._run else None,
                 'last': dict(self._last) if self._last else None}
