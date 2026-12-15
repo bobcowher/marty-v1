@@ -303,13 +303,15 @@ ACTIONS.forEach(name => {
 });
 
 // ---- Header, prompt, gripper ----------------------------------------------------------
+const agoText = s => s < 120 ? `${s.toFixed(0)} s` : `${Math.round(s / 60)} min`;
 function lost() { return !S || performance.now() - lastMsgAt > STALE_S * 1000; }
 
 function renderStatus() {
   const isLost = lost() && !homingGripper;
   document.body.classList.toggle('lost', isLost && booted);
   $('link-lost').hidden = !(isLost && booted);
-  $('link-lost-detail').textContent = S ? `no state for ${((performance.now() - lastMsgAt) / 1000).toFixed(0)}s · is main.py running?` : 'waiting for main.py';
+  $('link-lost-detail').textContent = (S ? `nothing from marty for ${agoText((performance.now() - lastMsgAt) / 1000)}` : 'waiting for marty')
+    + ' · is it on? Everything that doesn\'t need the arm still works.';
   $('link').textContent = isLost ? 'LINK LOST' : 'ONLINE';
   $('link').className = isLost ? '' : 'ok';
 
@@ -370,6 +372,7 @@ function render() {
 // ---- Incoming state ------------------------------------------------------------------
 function onState(s) {
   const first = S === null;
+  if (lost() && tab === 'hud') setTimeout(refreshVolume, 500);  // marty is back: its volume wasn't readable before
   // A calibration that ended with a message (saved, cancelled): show it briefly
   if (s.message && s.message !== prevMessage && s.calibrating === null) {
     const saved = s.message === SAVED;

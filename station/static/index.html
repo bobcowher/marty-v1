@@ -9,8 +9,6 @@
 <body>
 
 <div id="boot" aria-hidden="true"><pre id="boot-text"></pre></div>
-<div id="link-lost" hidden>LINK LOST <small id="link-lost-detail">waiting for main.py</small></div>
-
 <header class="panel">
   <div class="brand">MARTY <span class="dim">v1</span> <span class="sep">▸</span> <span id="link">CONNECTING</span></div>
   <nav class="tabs"><button id="tab-hud" class="tab active">CONFIGURATION</button><button id="tab-record" class="tab">RECORD</button><button id="tab-run" class="tab">RUN</button></nav>
@@ -18,6 +16,8 @@
   <div class="padstat"><span id="pad-dot" class="dot"></span> <span id="pad-name">NO PAD</span></div>
   <div class="rate"><span id="rate">0</span> Hz</div>
 </header>
+
+<div id="link-lost" role="status" hidden>LINK LOST <small id="link-lost-detail">waiting for marty</small></div>
 
 <main>
   <div class="col" id="left">
