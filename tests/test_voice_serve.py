@@ -9,9 +9,9 @@ import types
 
 import pytest
 
-from voice.ear import CHUNK, RATE, Ear, Mic, arecord
+from voice.ear import CHUNK, RATE, WAKE_WORDS, Ear, Mic, addressed, arecord
 from voice.link import VoicePublisher
-from voice.serve import REPLY, Voice, published, serve
+from voice.serve import published, serve
 
 
 # ---- Ear --------------------------------------------------------------------------------------
@@ -22,6 +22,7 @@ class FakeVosk:
 
     def __init__(self, outcomes):
         self.outcomes, self.built, self.fed = list(outcomes), {}, []
+        self.final, self.resets = '{"text":""}', 0
         vosk = self
 
         class KaldiRecognizer:
@@ -38,6 +39,12 @@ class FakeVosk:
 
             def Result(self):
                 return vosk.last
+
+            def FinalResult(self):
+                return vosk.final
+
+            def Reset(self):
+                vosk.resets += 1
         self.KaldiRecognizer = KaldiRecognizer
 
     def Model(self, path):
@@ -47,16 +54,38 @@ class FakeVosk:
         pass
 
 
-def test_ear_hears_only_the_wake_word_with_its_confidence():
-    vosk = FakeVosk([None,                                   # still talking
-                     '{"text":"unk","result":[{"word":"unk","conf":1.0}]}',   # something else
-                     '{"text":"marty","result":[{"word":"marty","conf":0.83}]}'])
-    ear = Ear(model_dir='model', lib=vosk)
-    assert ear.feed(b'a') is None and ear.feed(b'b') is None
-    assert ear.feed(b'c') == 'marty' and ear.conf == pytest.approx(0.83)
-    assert vosk.fed == [b'a', b'b', b'c']
-    assert vosk.built == {'model': 'model', 'rate': RATE, 'grammar': ['marty', '[unk]']}
+def said(*words):
+    return json.dumps({'text': ' '.join(words), 'result': [{'word': w, 'conf': 1.0} for w in words]})
+
+
+def test_ear_gives_the_words_of_each_finished_utterance():
+    vosk = FakeVosk([None, said('[unk]'), '{"text":""}', said('hey', 'marty')])
+    ear = Ear(['marty', 'hey'], model_dir='model', lib=vosk)
+    assert [ear.feed(c) for c in (b'a', b'b', b'c', b'd')] == [[], ['[unk]'], [], ['hey', 'marty']]
+    assert vosk.built == {'model': 'model', 'rate': RATE, 'grammar': ['marty', 'hey', '[unk]']}
     assert CHUNK == 3200   # 0.2 s of 16 kHz 16-bit mono
+
+
+def test_a_recording_is_heard_to_its_end():
+    # The last word has no pause after it: vosk only gives it up when asked for the final result
+    vosk = FakeVosk([None, None])
+    vosk.final = said('stop')
+    assert Ear(['stop'], model_dir='m', lib=vosk).in_recording(b'x' * (CHUNK * 2)) == ['stop']
+
+
+@pytest.mark.parametrize('words, meaning', [
+    (['marty'], 'wake'), (['hey', 'marty'], 'wake'), (['marty', 'stop'], 'stop'), (['stop', 'marty'], 'stop'),
+    (['marty', 'go', 'home'], 'home'), (['marty', 'please', 'stop'], 'stop'),
+    (['stop'], None), (['go', 'home'], None),                 # not addressed to marty
+    (['party'], None), (['[unk]', 'marty', '[unk]'], None),   # his name in someone's sentence
+    (['marty', '[unk]', 'stop'], None), (['marty', 'go'], None), ([], None)])
+def test_addressed_only_by_his_name_on_its_own_or_with_a_control_word(words, meaning):
+    assert addressed(words) == meaning
+
+
+def test_the_wake_grammar_offers_lookalikes():
+    # With only "marty" to pick from, "party" and "mommy" were "marty": 41 of 110 (2026-12-15)
+    assert {'marty', 'stop', 'home', 'party', 'mighty', 'mommy', 'smarty'} <= set(WAKE_WORDS)
 
 
 # ---- Mic --------------------------------------------------------------------------------------
@@ -99,60 +128,67 @@ def test_arecord_runs_the_webcam_mic_at_16_khz_mono():
 # ---- serve ------------------------------------------------------------------------------------
 
 class FakeEar:
-    def __init__(self, hits):
-        self.hits, self.fed, self.conf = hits, [], 0.91
+    def __init__(self, heard):
+        self.heard, self.fed, self.resets = heard, [], 0
 
     def feed(self, chunk):
         self.fed.append(chunk)
-        return 'marty' if chunk in self.hits else None
+        return self.heard.get(chunk, [])
+
+    def reset(self):
+        self.resets += 1
 
 
-def run_until_closed(mic, w, step):
-    """In a thread: `step` runs once marty has spoken and drained its own voice from the mic;
-    it writes what robert says (or closes the pipe); then the pipe closes once marty replied."""
-    real_drain, drained = mic.drain, threading.Event()
+class FakeMic:
+    def __init__(self, *chunks):
+        self.chunks, self.log = list(chunks), []
 
-    def drain():
-        real_drain()
-        drained.set()
-    mic.drain = drain
+    def read(self):
+        return self.chunks.pop(0) if self.chunks else b''
 
-    def run():
-        drained.wait()
-        step()
-        os.close(w)
-    threading.Thread(target=run, daemon=True).start()
+    def drain(self):
+        self.log.append('drain')
 
 
-def test_serve_answers_the_wake_word_and_never_hears_its_own_voice():
-    said = []
-    ear = FakeEar({b'wake': 0.91})
-    mic, w = pipe_mic()
-    os.write(w, b'quiet')
-    run_until_closed(mic, w, lambda: os.write(w, b'wake'))
-    def say(text):
-        said.append(text)
-        if len(said) == 1:
-            os.write(w, b'wake')      # marty's speaker, as its own mic hears it
-    published = ['Base joint home']
-    serve(ear, mic, say, lambda: [published.pop(0)] if published else [])
-    assert said == ['Base joint home', REPLY]
-    assert ear.fed == [b'quiet', b'wake']   # the first wake (marty's own voice) was drained; robert's was heard
+class FakeCommander:
+    def __init__(self, log):
+        self.log = log
+
+    def listen(self, mic, say):
+        self.log.append('listen')
+
+    def control(self, word, say):
+        self.log.append(word)
 
 
-def test_serve_stays_quiet_without_the_wake_word():
-    said = []
-    mic, w = pipe_mic()
-    os.write(w, b'quiet')
-    os.close(w)
-    serve(FakeEar({}), mic, said.append, lambda: [])
-    assert said == []
+EAR = {b'wake': ['marty'], b'stop': ['marty', 'stop'], b'talk': ['[unk]', 'marty', '[unk]']}
 
 
-def test_serve_ends_when_the_mic_does_so_systemd_restarts_it():
-    mic, w = pipe_mic()
-    os.close(w)
-    assert serve(FakeEar({}), mic, list.append, lambda: []) is None
+def run(*chunks, texts=()):
+    mic, texts = FakeMic(*chunks), list(texts)
+    ear, log = FakeEar(EAR), mic.log
+    serve(ear, mic, lambda t: log.append(f'say {t}'), lambda: [texts.pop(0)] if texts else [],
+          FakeCommander(log), chime=lambda: log.append('chime'), log=lambda line: None)
+    return log, ear
+
+
+def test_the_wake_word_gets_a_chime_that_is_drained_before_listening():
+    log, ear = run(b'quiet', b'wake')
+    assert log == ['chime', 'drain', 'listen', 'drain'] and ear.resets   # no "Hello.": the chime is the answer
+
+
+def test_marty_stop_in_one_breath_stops_without_a_chime():
+    log, _ = run(b'stop')
+    assert log == ['stop', 'drain']
+
+
+def test_talk_that_mentions_marty_gets_nothing():
+    assert run(b'quiet', b'talk')[0] == []
+
+
+def test_prompts_are_spoken_and_drained_from_the_mic():
+    log, ear = run(b'quiet', b'quiet', texts=['Base joint home'])
+    assert log == ['say Base joint home', 'drain'] and ear.resets == 1
 
 
 def test_published_lists_what_main_py_sent_since_last_asked():
@@ -164,11 +200,3 @@ def test_published_lists_what_main_py_sent_since_last_asked():
     time.sleep(0.3)
     assert due() == ['Base joint home', 'Elbow joint min limit']
     assert due() == []
-
-
-def test_voice_logs_what_it_hears_and_what_it_says():
-    said, log = [], []
-    v = Voice(FakeEar({b'wake': 0.91}), said.append, log=log.append)
-    assert v.hear(b'quiet') is False and v.hear(b'wake') is True
-    assert said == [REPLY]
-    assert log == ["VOICE: heard 'marty' (0.91)", "VOICE: saying 'Hello.'"]

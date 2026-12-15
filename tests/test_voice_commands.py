@@ -26,7 +26,7 @@ def test_recorder_ends_after_a_pause_and_ignores_the_pause_before_you_start():
     assert r.done(b'') is False                    # an empty chunk decides nothing
     assert r.done(pcm(0.2, loud=False)) is True    # a second of quiet ends it
     assert r.take(pcm(0.2)) == b''                 # nothing more is kept
-    assert len(kept) == len(pcm(1.8))              # your words and the pause; the quiet before is not kept
+    assert len(kept) == len(pcm(2.0))              # the moment before, your words, and the pause
 
 
 def test_recorder_gives_up_when_nothing_is_said():
@@ -37,79 +37,107 @@ def test_recorder_gives_up_when_nothing_is_said():
     assert r.done(b'') is True and r.take(pcm(0.2)) == b''
 
 
+def test_the_quiet_start_of_a_word_is_kept():
+    # "stop" starts with a quiet s: cut off, it was heard as "top" or nothing (2026-12-15)
+    r, kept = Recorder(), b''
+    chunks = [np.full(3200 // 2, n, '<i2').tobytes() for n in (1, 2, 3)] + [pcm(0.2)]
+    for chunk in chunks:
+        assert not r.done(chunk)
+        kept += r.take(chunk)
+    assert kept == b''.join(chunks[1:])
+
+
 # ---- understand --------------------------------------------------------------------------------
 
-def test_control_words_win_over_the_transcript():
-    class Says:
-        def __init__(self, text):
-            self.text = text
+def understood(words, text, running=False):
+    return understand(b'', lambda audio: text, words, running)
 
-        def __call__(self, audio):
-            return self.text
-    assert understand(b'', Says('so'), ['stop']) == {'kind': 'stop'}
-    assert understand(b'', Says('go home'), ['home']) == {'kind': 'home'}
-    assert understand(b'', Says('put the tape measure on the orange cube'), []) == {
-        'kind': 'run', 'text': 'put the tape measure on the orange cube'}
-    assert understand(b'', Says(''), []) is None          # nothing made sense
+
+def test_a_control_word_on_its_own_is_the_command():
+    assert understood(['stop'], 'so') == ('stop', None)
+    assert understood(['go', 'home'], 'Go home.') == ('home', None)
+    assert understood([], 'Stop!') == ('stop', None)               # vosk missed it, whisper didn't
+    assert understood([], 'Go home.') == ('home', None)
+    assert understood([], 'Stop moving.') == ('stop', None)        # not a task to run
+
+
+def test_a_control_word_inside_a_task_is_part_of_the_task():
+    # "on top" sounds like "stop"; tasks may even say it
+    text = 'Put the black block on top of the stop sign.'
+    assert understood(['put', '[unk]', 'stop', '[unk]'], text) == ('run', text.rstrip('.'))
+
+
+def test_nothing_understood():
+    assert understood([], '') is None and understood(['[unk]'], ' ... ') is None
+
+
+def test_during_a_run_any_stop_from_either_recogniser_counts_and_nothing_else():
+    assert understood(['[unk]', 'stop', '[unk]'], 'so', running=True) == ('stop', None)
+    assert understood(['[unk]'], 'Okay, stop right there.', running=True) == ('stop', None)
+    assert understood(['[unk]'], 'that when you', running=True) is None
 
 
 # ---- Commander ---------------------------------------------------------------------------------
 
 class FakeMic:
     def __init__(self, chunks):
-        self.chunks, self.drained = list(chunks), 0
+        self.chunks = list(chunks)
 
     def read(self):
         return self.chunks.pop(0) if self.chunks else b''
 
-    def drain(self):
-        self.drained += 1
+
+class Lab:
+    def __init__(self, state='idle', replies=None):
+        self.state, self.replies, self.posts = state, replies or {}, []
+
+    def __call__(self, path, body=None):
+        if path == '/api/vla/status':
+            return {'ok': True, 'state': self.state} if self.state else {'ok': False, 'error': 'down'}
+        self.posts.append((path, body))
+        return self.replies.get(path, {'ok': True})
 
 
-def commander(sent):
-    calls, heard = [], []
+def command(lab, text='', words=()):
+    said, heard = [], []
 
-    def post(path, body):
-        calls.append((path, body))
-        return {'ok': True}
     def transcribe(audio):
         heard.append(len(audio))
-        return sent
-    c = Commander(transcribe, lambda audio: [], post=post)
-    c.heard = heard
-    return c, calls
+        return text
+    Commander(transcribe, lambda audio: list(words), lab).listen(
+        FakeMic([pcm(0.2), pcm(0.2), pcm(0.2, False)]), said.append)
+    return said, heard
 
 
-def test_commander_runs_what_it_heard():
-    c, calls = commander('put the tape measure on the orange cube')
-    said = []
-    c(FakeMic([pcm(0.2), pcm(0.2), pcm(0.2, False)]), said.append)
-    assert said == ['put the tape measure on the orange cube']
-    assert c.heard == [len(pcm(0.6))]        # both spoken chunks (from the first one on) and the pause
-    assert calls == [('/api/vla/run', {'text': 'put the tape measure on the orange cube', 'source': 'voice'})]
+def test_a_task_is_repeated_and_run():
+    lab = Lab()
+    said, heard = command(lab, 'Grab the green tape.')
+    assert said == ['Grab the green tape'] and heard == [len(pcm(0.6))]   # from the first spoken chunk on
+    assert lab.posts == [('/api/vla/run', {'text': 'Grab the green tape', 'source': 'voice'})]
 
 
-def test_commander_stops_and_homes():
-    c, calls = commander('so')
-    c.control = lambda audio: ['stop']
-    said = []
-    c(FakeMic([pcm(0.2), pcm(0.2, False)]), said.append)
-    assert calls == [('/api/vla/stop', None)] and said == ['Stopping.']
+def test_stop_stops_before_speaking_and_home_stops_first():
+    lab = Lab('running')
+    assert command(lab, words=['stop'])[0] == ['Stopping.'] and lab.posts == [('/api/vla/stop', {})]
+    lab = Lab('running')
+    assert command(lab, words=['home'])[0] == ['Going home.']
+    assert lab.posts == [('/api/vla/stop', {}), ('/api/home', {})]
 
 
-def test_commander_says_when_it_didnt_catch_it_or_lab_refused():
-    c, calls = commander('')
-    said = []
-    c(FakeMic([pcm(0.2), pcm(0.2, False)]), said.append)
-    assert said == ["I didn't catch that."] and calls == []
+def test_a_stop_that_did_not_get_through_is_not_called_stopping():
+    lab = Lab('running', {'/api/vla/stop': {'ok': False, 'error': 'lab not reachable'}})
+    assert command(lab, words=['stop'])[0] == ["I can't: lab not reachable."]
 
 
-def test_commander_tells_you_why_lab_wouldnt_run():
-    def post(path, body):
-        return {'ok': False, 'error': 'no model loaded'}
-    said = []
-    Commander(lambda a: 'grab the green tape', lambda a: [], post=post)(FakeMic([pcm(0.2), pcm(0.2, False)]), said.append)
-    assert said == ['grab the green tape', "I can't: no model loaded."]
+def test_marty_stays_quiet_during_a_run_unless_told_to_stop():
+    lab = Lab('running')
+    assert command(lab, 'that when you', ['[unk]'])[0] == [] and lab.posts == []
+
+
+def test_marty_says_when_it_didnt_catch_it_or_lab_refused():
+    assert command(Lab(), '')[0] == ["I didn't catch that."]
+    lab = Lab(replies={'/api/vla/run': {'ok': False, 'error': 'no model loaded'}})
+    assert command(lab, 'Grab the tape')[0] == ['Grab the tape', "I can't: no model loaded."]
 
 
 # ---- chime -------------------------------------------------------------------------------------

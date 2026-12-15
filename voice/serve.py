@@ -1,47 +1,26 @@
 """Marty's voice service:  python -m voice.serve
 
-Waits for the wake word on the webcam's mic and answers it; speaks what main.py publishes
-(voice.link.VoicePublisher, on this machine). Owns the mic and the speaker, so it runs as
-its own process beside main.py: rendering speech never touches the arm's loop.
+Waits for its name on the webcam's mic, chimes, and carries out what it's told next
+(voice.commands); "marty, stop" and "marty, go home" also work in one breath. Speaks what
+main.py publishes (voice.link.VoicePublisher, on this machine). Owns the mic and the speaker,
+so it runs as its own process beside main.py: rendering speech never touches the arm's loop.
 
-The mic is read in a fifth-of-a-second rhythm by one thread; whatever marty says, it then
-drains the mic of its own voice before listening again.
+After any sound it makes, it drains the mic of it before listening again.
 
 Needs vosk and its small English model:
-    pip install vosk
+    pip install vosk faster-whisper
     curl -sSL https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip   (unzip into
     ~/.local/share/vosk/; see ear.MODEL_DIR)
 """
+import argparse
 import threading
 
 import zmq
 
 import voice
-from .ear import Ear, WAKE, arecord
-from .commands import CONTROL, STATION
+from .commands import STATION, Commander, Transcriber, station_api
+from .ear import CONTROL, POLITE, WAKE, Ear, addressed, arecord
 from .link import PORT
-
-REPLY = 'Hello.'
-
-
-class Voice:
-    """Hears the wake word and speaks; `say(text)` blocks until the sound is done."""
-
-    def __init__(self, ear, say, reply=REPLY, log=print):
-        self.ear, self._say, self.reply, self._log = ear, say, reply, log
-
-    def hear(self, chunk):
-        """Feed the mic; True if the wake word was heard (and answered)."""
-        word = self.ear.feed(chunk)
-        if word is None:
-            return False
-        self._log(f"VOICE: heard {word!r} ({self.ear.conf:.2f})")
-        self.speak(self.reply)
-        return True
-
-    def speak(self, text):
-        self._log(f"VOICE: saying {text!r}")
-        self._say(text)
 
 
 def published(port=PORT):
@@ -59,41 +38,46 @@ def published(port=PORT):
     return due
 
 
-def serve(ear, mic, say, texts, reply=REPLY, warm=(), log=print, command=None):
-    """Listen until the mic stops. `texts()` lists lines main.py published since last asked.
-    command(mic, say), if given, takes the mic after each wake word (a chime, then a command);
-    otherwise the wake word gets the reply."""
-    v = Voice(ear, say, reply, log)
-
+def serve(ear, mic, say, texts, commander, chime=voice.chime, log=print):
+    """Listen until the mic stops. texts() lists lines main.py published since last asked."""
     def speak(text):
-        v.speak(text)
+        log(f"VOICE: saying {text!r}")
+        say(text)
+
+    def hush():   # what the mic picked up while marty made a sound isn't anyone talking to it
         mic.drain()
-    if warm:
-        threading.Thread(target=lambda: [voice.render(t) for t in (*warm, reply)], daemon=True).start()
+        ear.reset()
+
     while chunk := mic.read():
         for text in texts():
             speak(text)
-        if v.hear(chunk):
-            mic.drain()
-            if command is not None:
-                voice.chime()
-                command(mic, v.speak)
-                mic.drain()
+            hush()
+        words = ear.feed(chunk)
+        asked = addressed(words)
+        if asked is None:
+            if WAKE in words:
+                log(f"VOICE: ignored {' '.join(words)!r}")
+            continue
+        log(f"VOICE: heard {' '.join(words)!r}")
+        if asked == 'wake':
+            chime()
+            hush()
+            commander.listen(mic, speak)
+        else:
+            commander.control(asked, speak)
+        hush()
 
 
 def main(argv=None):
-    import argparse
-
     from core.calibration import PHRASES
-    from .commands import Commander, Transcriber, station_post
-    p = argparse.ArgumentParser(description="marty's voice: wake word, commands, speech")
+    p = argparse.ArgumentParser(description="marty's voice: its name, commands, speech")
     p.add_argument('--station', default=STATION, help="the station (which reaches the policy server)")
     args = p.parse_args(argv)
-    control = Ear(CONTROL)
-    commander = Commander(Transcriber(), control.in_recording, station_post(args.station))
+    commander = Commander(Transcriber(), Ear((*CONTROL, *POLITE, WAKE)).in_recording, station_api(args.station))
+    threading.Thread(target=lambda: [voice.render(t) for t in PHRASES], daemon=True).start()
     print(f"VOICE: waiting for {WAKE!r}, then a command (stop, home, or anything to do); "
           f"speaking what main.py publishes")
-    serve(Ear(), arecord(), voice.say, published(), warm=PHRASES, command=commander)
+    serve(Ear(), arecord(), voice.say, published(), commander)
 
 
 if __name__ == '__main__':

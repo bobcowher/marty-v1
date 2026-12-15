@@ -1,26 +1,29 @@
 """A command, spoken after the wake word: heard, then carried out.
 
-What robert says is the command, whatever it is: it is transcribed on marty (Whisper, on the
-CPU) and sent as the run's text, exactly as the RUN tab sends typed text. Two words are
-control words, "stop" and "home", and they are matched by the same list-only Vosk pass that
-hears the wake word: single short words are where free transcription fails ("stop" came out
-"so" in 2 of 4 voices; 2026-12-15).
+What you say is the command, whatever it is: it is transcribed on marty (Whisper, on the CPU)
+and sent as the run's text, exactly as the RUN tab sends typed text. "Stop" and "home" on their
+own are control words, also matched by a list-only Vosk pass: single short words are where free
+transcription fails ("stop" came out "so" in 2 of 4 voices; 2026-12-15).
+
+While a command runs marty only listens for those two, and says nothing to anything else.
 
 The station on lab is the way to the policy server (marty can't reach that port) and to homing.
 """
 import json
-import urllib.error
+import re
 import urllib.request
 
 import numpy as np
 
-CONTROL = ('stop', 'home')
+from .ear import CONTROL, POLITE, WAKE
+
 STATION = 'http://lab.local:8090'
 RATE = 16000
 LOUD = 0.0126        # RMS above this is speech: about -38 dBFS (a quiet room is -46)
 PAUSE_S = 1.0        # this much quiet ends the command
 WAIT_S = 3.0         # this much quiet before anything is said: nothing to hear
 MAX_S = 8.0
+LEAD_CHUNKS = 2      # kept from before the first loud chunk (0.4 s)
 
 
 class Recorder:
@@ -30,6 +33,7 @@ class Recorder:
         self._rate, self._pause, self._wait, self._max, self._loud = rate, pause_s, wait_s, max_s, loud
         self.started = self.finished = False
         self.quiet = self.total = 0.0
+        self._before = []    # the last quiet chunks before speech: words start quietly
 
     def done(self, chunk):
         """True once this chunk ended the command (or it had ended before)."""
@@ -51,18 +55,40 @@ class Recorder:
 
     def take(self, chunk):
         """The part of this chunk that belongs to the command."""
-        return b'' if self.finished or not self.started else chunk
+        if self.finished:
+            return b''
+        if not self.started:
+            self._before = [*self._before, chunk][-LEAD_CHUNKS:]
+            return b''
+        lead, self._before = b''.join(self._before), []
+        return lead + chunk
 
 
-def understand(audio, transcribe, control):
-    """{'kind': 'stop' | 'home' | 'run', 'text': ...} for a recording, or None if nothing made
-    sense. `control` lists the control words heard in it; `transcribe` gives everything said."""
-    if 'stop' in control:
-        return {'kind': 'stop'}
-    if 'home' in control:
-        return {'kind': 'home'}
-    text = transcribe(audio).strip().rstrip('.')
-    return {'kind': 'run', 'text': text} if text else None
+def control_word(words):
+    """'stop' or 'home' if that is all that was said, give or take politeness; else None."""
+    rest = [w for w in words if w not in (*POLITE, 'moving', 'it', WAKE)]
+    return rest[0] if rest and rest[0] in CONTROL and len(set(rest)) == 1 else None
+
+
+def understand(audio, transcribe, words, running):
+    """('stop' | 'home', None) or ('run', text) for a recording; None if nothing made sense.
+    words: what the list-only pass heard in it. During a run any "stop" or "home" counts,
+    however muddled the rest: stopping for nothing is cheaper than not stopping."""
+    said = lambda: re.findall(r"[a-z0-9']+", text.lower())
+    if running:
+        heard = next((w for w in CONTROL if w in words), None)
+        if heard is None:   # a second opinion, a second later
+            text = transcribe(audio)
+            heard = next((w for w in CONTROL if w in said()), None)
+        return (heard, None) if heard else None
+    heard = control_word(words)
+    if heard:
+        return heard, None
+    text = transcribe(audio).strip().rstrip('.').strip()
+    if not said():
+        return None
+    heard = control_word(said())
+    return (heard, None) if heard else ('run', text)
 
 
 class Transcriber:
@@ -80,43 +106,55 @@ class Transcriber:
         return ' '.join(s.text.strip() for s in segments)
 
 
-def station_post(base=STATION, timeout_s=5.0):
-    """POST JSON to the station; {'ok': False, 'error': ...} when it can't be reached."""
-    def post(path, body):
+def station_api(base=STATION, timeout_s=5.0):
+    """ask(path) GETs, ask(path, body) POSTs JSON to the station; {'ok': False, 'error': ...}
+    when it can't be reached or answers with an error of its own."""
+    def ask(path, body=None):
         request = urllib.request.Request(
             base + path, data=None if body is None else json.dumps(body).encode(),
-            headers={'Content-Type': 'application/json'}, method='POST')
+            headers={'Content-Type': 'application/json'})
         try:
             with urllib.request.urlopen(request, timeout=timeout_s) as reply:
                 return json.load(reply)
         except (OSError, ValueError) as e:   # URLError is an OSError
             return {'ok': False, 'error': f'lab not reachable ({e})'}
-    return post
+    return ask
 
 
 class Commander:
-    def __init__(self, transcribe, control, post):
-        self.transcribe, self.control, self.post = transcribe, control, post
+    def __init__(self, transcribe, words_in, lab):
+        self.transcribe, self.words_in, self.lab = transcribe, words_in, lab
 
-    def __call__(self, mic, say):
+    def listen(self, mic, say):
         """Hear one command from the mic and carry it out."""
+        running = self.lab('/api/vla/status').get('state') in ('running', 'homing')
         recorder, audio = Recorder(), b''
         while chunk := mic.read():
             if recorder.done(chunk):
                 break
             audio += recorder.take(chunk)
-        command = understand(audio, self.transcribe, self.control(audio))
-        print(f"VOICE: command {command}")
+        words = self.words_in(audio)
+        command = understand(audio, self.transcribe, words, running)
+        print(f"VOICE: command {command} (list: {' '.join(words) or '-'}; "
+              f"{len(audio) / 2 / RATE:.1f} s{'; during a run' if running else ''})")
         if command is None:
-            say("I didn't catch that.")
-        elif command['kind'] == 'stop':
-            self.post('/api/vla/stop', None)
-            say('Stopping.')
-        elif command['kind'] == 'home':
-            self.post('/api/home', None)
-            say('Going home.')
+            if not running:
+                say("I didn't catch that.")
+        elif command[0] == 'run':
+            say(command[1])
+            self._ask('/api/vla/run', {'text': command[1], 'source': 'voice'}, say)
         else:
-            say(command['text'])
-            reply = self.post('/api/vla/run', {'text': command['text'], 'source': 'voice'})
-            if not reply.get('ok'):
-                say(f"I can't: {reply.get('error')}.")
+            self.control(command[0], say)
+
+    def control(self, word, say):
+        """Stop or go home: act first, then say so. Home ends the running command too."""
+        if self._ask('/api/vla/stop', {}, say) and word == 'stop':
+            say('Stopping.')
+        if word == 'home' and self._ask('/api/home', {}, say):
+            say('Going home.')
+
+    def _ask(self, path, body, say):
+        reply = self.lab(path, body)
+        if not reply.get('ok'):
+            say(f"I can't: {reply.get('error')}.")
+        return bool(reply.get('ok'))
