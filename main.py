@@ -1,4 +1,9 @@
+import os
 import time
+
+# pygame opens the default audio output on init; that's marty's speaker (MAX98357A), which
+# the voice service plays on. The pad needs no sound.
+os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
 
 from pygame_controllers import Pad
 
