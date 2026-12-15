@@ -75,7 +75,7 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
   - `calibration.py` — set one joint's zero, and its spoken prompts
   - `dashboard_link.py` — state out (5557), commands in (5558): calibration, sessions, Bluetooth
   - `bluetooth.py`, `bt_worker.py` — pad pairing via bluetoothctl, on worker threads so the loop never waits
-- `voice/` — robot voice, on marty: `serve.py` waits for the wake word ("marty") on the webcam's mic and speaks what `main.py` publishes; `link.py` is `main.py`'s publishing side
+- `voice/` — robot voice, on marty: `serve.py` waits for the wake word ("marty") on the webcam's mic, takes a spoken command, and speaks what `main.py` publishes; `link.py` is `main.py`'s publishing side
   - `control_link.py` — clients (envs, recorders) on PULL 5560: actions held 100 ms, one controller, the robot's pad wins
   - `session.py` — the demo-recording session (task, phase) the station drives
 - `marty_client/` — the interface layer: `Marty`, one connection to the robot (state, actions, commands, one camera stream). The env, the station and a deployment runtime all use it
@@ -147,7 +147,7 @@ Each joint's range and home are fixed in `robot.py` (`JOINT_RANGES`). Calibratin
 
 1. **Check the robot is up.** `ssh marty 'systemctl --user is-active marty marty-camera'` should say `active` twice. If not, run `./deploy.sh`.
 2. **Start the station and open it:** `./station.sh`, then http://localhost:8090. Each joint has a gauge: its range as an arc, amber slow zones near the limits, a green home tick, the live angle and the saved zero.
-3. **(Optional) start marty's voice** (`marty-voice.service` on the robot) so it speaks the prompts and answers its name.
+3. **(Optional) start marty's voice** (`marty-voice.service` on the robot) so it speaks the prompts and takes spoken commands.
 4. **Click Calibrate on a joint.** Marty says e.g. "Elbow: move to rest, then press Start". Jog the joint to its zero pose with the sticks:
 
    | Joint | Zero pose |
@@ -231,7 +231,7 @@ The station shares one camera subscription between the recorder and the page: it
 
 `voice/` speaks text in a small-robot voice: Piper TTS, then a filter in `voice/effects.py` (pitch up, warble, ring-mod buzz, bit-crush grit, small-speaker band-pass). Phrases are cached as WAVs in `~/.cache/marty-voice` and played with `aplay`. It knows nothing about the arm, so it can move onto the robot once it has a speaker.
 
-`main.py` publishes each prompt over ZMQ (PUB, port 5556); `voice/serve.py` on the robot speaks it, and waits for the wake word ("marty") on the webcam's mic using Vosk with a one-word grammar. When it hears it, marty answers "Hello." It runs as `marty-voice.service` beside `main.py`, so rendering speech never touches the arm's loop:
+`main.py` publishes each prompt over ZMQ (PUB, port 5556); `voice/serve.py` on the robot speaks it, and waits for its name on the webcam's mic (Vosk, with a short word list that includes lookalikes such as "party", so those don't wake it). It runs as `marty-voice.service` beside `main.py`, so rendering speech never touches the arm's loop:
 
 ```bash
 pip install piper-tts vosk
@@ -241,7 +241,15 @@ curl -sSL -O https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
 python -m voice.serve
 ```
 
-Each time it hears the wake word the journal gets a `VOICE: heard 'marty' (confidence)` line (`journalctl --user-unit marty-voice -f`). `python tools/mic_check.py [seconds]` records from the webcam's mic and prints its level, for checking how loud the motors are on it. Marty drains the mic of its own voice after speaking, so it can't wake itself.
+Say "Marty" (or "Hey Marty") and pause; it chimes, then say what to do:
+
+- Anything, e.g. "pick up the orange cube": Whisper transcribes it and lab runs it, like the RUN tab.
+- "Stop" ends the run. "Go home" ends it and homes the arm. "Marty, stop" and "Marty, go home" also work in one breath.
+- During a run only stop and home count; everything else is ignored, silently.
+
+Spoken stop goes over WiFi to lab. HOME on the robot's own pad doesn't, so that is the safety switch: it also ends whatever was running.
+
+Each time it hears its name the journal gets a `VOICE: heard 'marty'` line (`journalctl --user-unit marty-voice -f`). `python tools/mic_check.py [seconds]` records from the webcam's mic and prints its level, for checking how loud the motors are on it. Marty drains the mic of its own voice after speaking, so it can't wake itself.
 
 ### Go home (Back button)
 
