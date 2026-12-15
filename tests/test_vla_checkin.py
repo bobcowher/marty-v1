@@ -45,3 +45,11 @@ def test_no_route_to_lab_is_retried_not_fatal():
 def test_address_toward_gives_an_ip():
     from vla_server.checkin import address_toward
     assert address_toward('127.0.0.1:5570') == '127.0.0.1'
+
+
+def test_checkin_skips_rounds_while_marty_is_down():
+    # The station checks in for marty: silence while marty is quiet is how lab learns it's gone
+    sent, ups = [], iter([False, False, True])
+    checkin_loop('lab.local:5570', '192.168.1.30', send=lambda lab, msg, timeout_s=2.0: sent.append(msg) or {'ok': True},
+                 sleep=lambda s: None, rounds=3, log=lambda *a: None, up=lambda: next(ups))
+    assert sent == [{'kind': 'checkin', 'host': '192.168.1.30'}]

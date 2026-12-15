@@ -29,12 +29,20 @@ def address_toward(lab):
 
 
 def checkin_loop(lab, host, send=request, sleep=time.sleep, every_s=EVERY_S, rounds=None, log=print,
-                 address=address_toward):
+                 address=address_toward, up=lambda: True):
     """Check in every every_s; log only when lab starts or stops answering.
-    host None: send address(lab), worked out each round."""
+    host None: send address(lab), worked out each round. up() false: skip the round (the
+    station checks in for marty only while marty's state is fresh; lab hears silence)."""
     reached = None
     n = 0
     while rounds is None or n < rounds:
+        if not up():
+            if reached is not False:
+                log(f"check-in: marty is quiet, not checking in with {lab}")
+                reached = False
+            n += 1
+            sleep(every_s)
+            continue
         try:
             me = host or address(lab)
             reply = send(lab, {'kind': 'checkin', 'host': me}, timeout_s=every_s)

@@ -103,3 +103,55 @@ def test_station_takes_a_browser_pad(tmp_path):
     marty.push({})
     pad = client.get('/api/state').get_json()['pad']
     assert pad['connected'] and pad['where'] == 'browser' and pad['browser'] == 'tab1'
+
+
+class FakeRelay:
+    def __init__(self, marty, robot):
+        self.marty, self.robot, self.started = marty, robot, False
+
+    def start(self):
+        self.started = True
+
+
+class AgedMarty:
+    def __init__(self, age):
+        self.age = age
+
+    def state_age_s(self):
+        return self.age
+
+
+def test_start_relay_checks_in_while_marty_is_up():
+    import threading
+    from station.__main__ import start_relay
+    calls, done = [], threading.Event()
+
+    def checkin(lab, host, up, log):
+        calls.append((lab, host, up))
+        done.set()
+    marty = AgedMarty(0.5)
+    relay = start_relay(marty, 'marty.local', 'lab.local:5570', relay_cls=FakeRelay, checkin=checkin)
+    assert relay.started and relay.robot == 'marty.local'
+    assert done.wait(2)
+    lab, host, up = calls[0]
+    assert (lab, host) == ('lab.local:5570', None) and up() is True
+    marty.age = 3.0
+    assert up() is False
+
+
+def test_start_relay_without_lab_does_not_check_in():
+    from station.__main__ import start_relay
+    calls = []
+    start_relay(AgedMarty(0.5), 'marty.local', None, relay_cls=FakeRelay, checkin=lambda *a, **k: calls.append(a))
+    assert calls == []
+
+
+def test_taken_ports_say_no_relay():
+    import pytest
+    import zmq
+    from station.__main__ import start_relay
+
+    def taken(marty, robot):
+        raise zmq.ZMQError(98, 'Address already in use')
+    with pytest.raises(SystemExit, match='--no-relay'):
+        start_relay(AgedMarty(0.5), 'marty.local', None, relay_cls=taken)
