@@ -13,7 +13,8 @@ import zmq
 
 from marty_gym.protocol import CONTROL_PORT, parse
 
-HOLD_S = 0.1          # a client action is used for this long after it arrives
+HOLD_S = 0.25         # a client action is used for this long after it arrives (0.1 stopped
+                      # the arm at every VLA re-plan on the 3060: predict ~113 ms, 2026-12-14)
 CLAIM_S = 1.0         # the controlling client loses control after this long silent
 CLIENT_TTL_S = 2.0    # clients are listed this long after their last message
 HOME_ALIVE_S = 1.0    # client-requested homing needs a message at least this often

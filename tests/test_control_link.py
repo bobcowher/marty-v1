@@ -38,10 +38,11 @@ def test_first_action_claims_control_and_others_are_ignored(rig):
     assert link.state()['client'] == 'A'
 
 
-def test_action_held_100ms_then_dropped(rig):
+def test_action_held_250ms_then_dropped(rig):
+    # Covers a VLA re-plan on the 3060 (predict median 113 ms, p95 146 ms) without stopping
     link, send, now = rig
     send(action_msg('A', 1, MOVE))
-    now[0] += 0.09
+    now[0] += 0.24
     assert link.client_action() is not None
     now[0] += 0.02
     assert link.client_action() is None
@@ -50,7 +51,7 @@ def test_action_held_100ms_then_dropped(rig):
 def test_hold_expiry_mid_motion_counts_a_link_stop(rig):
     link, send, now = rig
     send(action_msg('A', 1, MOVE))
-    now[0] += 0.11
+    now[0] += 0.26
     assert link.client_action() is None
     assert link.pop_link_stop() is True
     assert link.pop_link_stop() is False
@@ -60,7 +61,7 @@ def test_hold_expiry_mid_motion_counts_a_link_stop(rig):
 def test_zero_action_expiring_is_not_a_link_stop(rig):
     link, send, now = rig
     send(action_msg('A', 1, ZERO))
-    now[0] += 0.11
+    now[0] += 0.26
     assert link.client_action() is None
     assert link.pop_link_stop() is False
 
