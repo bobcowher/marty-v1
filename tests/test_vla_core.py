@@ -50,12 +50,14 @@ class FakeEnv:
 class FakeAgent:
     """agent.rollout as marty-v1-vla's: steps until it stops itself or hits its limit."""
 
-    def __init__(self, stop_after=None, raise_at=None, gate=None):
+    def __init__(self, stop_after=None, raise_at=None, gate=None, chunk_size=8):
         self.stop_after, self.raise_at, self.gate = stop_after, raise_at, gate
-        self.prompts = []
+        self.chunk_size, self.execute_steps = chunk_size, chunk_size
+        self.prompts, self.executed = [], []
 
     def rollout(self, env, obs, prompt):
         self.prompts.append(prompt)
+        self.executed.append(self.execute_steps)
         for t in range(STEP_LIMIT):
             if self.gate is not None:
                 self.gate.wait(5)
@@ -396,7 +398,7 @@ def test_a_fresh_agent_has_no_model_and_runs_are_refused(tmp_path):
     server = model_server(tmp_path, apply=lambda p: None)
     checkin(server)
     assert run(server) == {'ok': False, 'error': 'no model loaded'}
-    assert server.handle({'kind': 'status'})['model'] == {'path': None, 'loading': None, 'error': None}
+    assert server.handle({'kind': 'status'})['model'] == {'path': None, 'loading': None, 'error': None, 'chunk_size': 8}
 
 
 def test_load_applies_the_checkpoint_and_remembers_it(tmp_path):
@@ -406,7 +408,7 @@ def test_load_applies_the_checkpoint_and_remembers_it(tmp_path):
     assert server.handle({'kind': 'load', 'path': path}) == {'ok': True}
     settle(server)
     assert applied == [path]
-    assert server.handle({'kind': 'status'})['model'] == {'path': path, 'loading': None, 'error': None}
+    assert server.handle({'kind': 'status'})['model'] == {'path': path, 'loading': None, 'error': None, 'chunk_size': 8}
     assert read_choice(state) == path
 
 
@@ -469,3 +471,42 @@ def test_checkpoints_request_lists_the_dirs_and_the_loaded_one(tmp_path):
     server = model_server(tmp_path, apply=lambda p: None)
     reply = server.handle({'kind': 'checkpoints'})
     assert reply['ok'] and [c['path'] for c in reply['checkpoints']] == [new, old]
+
+
+def test_a_run_executes_the_steps_it_asks_for(rig):
+    # play.py's --execute-steps: how much of each predicted chunk runs before predicting again
+    server, _, _ = rig
+    agent = FakeAgent(stop_after=2, chunk_size=32)
+    server.set_agent(agent, 'test.pth')
+    checkin(server)
+    assert server.handle({'kind': 'run', 'text': 'pick up the cube', 'execute_steps': 16})['ok']
+    finish(server)
+    assert agent.executed == [16]
+    assert server.handle({'kind': 'status'})['last']['execute_steps'] == 16
+
+
+def test_a_run_that_names_no_steps_executes_8(rig):
+    server, _, _ = rig
+    agent = FakeAgent(stop_after=2, chunk_size=32)
+    server.set_agent(agent, 'test.pth')
+    checkin(server)
+    assert server.handle({'kind': 'run', 'text': 'a', 'execute_steps': 4})['ok']
+    finish(server)
+    assert run(server)['ok']               # an earlier run's choice doesn't stick
+    finish(server)
+    assert agent.executed == [4, 8]
+
+
+@pytest.mark.parametrize('steps', [0, 33, -1, 'x', 2.5, True])
+def test_steps_beyond_the_chunk_are_refused(rig, steps):
+    server, _, _ = rig
+    server.set_agent(FakeAgent(stop_after=2, chunk_size=32), 'test.pth')
+    checkin(server)
+    reply = server.handle({'kind': 'run', 'text': 'a', 'execute_steps': steps})
+    assert reply == {'ok': False, 'error': 'execute_steps must be 1-32 for this model'}
+
+
+def test_status_says_how_long_the_loaded_model_plans(rig):
+    server, _, _ = rig
+    server.set_agent(FakeAgent(chunk_size=32), 'test.pth')
+    assert server.handle({'kind': 'status'})['model']['chunk_size'] == 32

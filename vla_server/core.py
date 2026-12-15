@@ -12,6 +12,8 @@ import traceback
 # A frame or state this old means marty's camera or main.py stopped: end the run. Not
 # MartyEnv's link_ok, which is also false whenever marty's own pad overrides the arm.
 STALE_MS = 1000
+EXECUTE_STEPS = 8  # steps of each predicted chunk run before predicting again, as play.py runs
+                   # it (Agent's own 4 dithers on the arm); a run can ask for others (1..chunk)
 
 
 class RunEnded(Exception):
@@ -180,8 +182,13 @@ class VlaServer:
             return {'ok': False, 'error': 'no marty'}
         if self._run is not None:
             return {'ok': False, 'error': 'busy'}
+        chunk = self.agent.chunk_size
+        steps = request.get('execute_steps', min(EXECUTE_STEPS, chunk))
+        if type(steps) is not int or not 1 <= steps <= chunk:
+            return {'ok': False, 'error': f'execute_steps must be 1-{chunk} for this model'}
+        self.agent.execute_steps = steps   # loads are refused mid-run, so this agent runs it
         self._run = {'id': self._next_id, 'text': text, 'source': str(request.get('source', '')),
-                     'started': time.time(), 'steps': 0, 'result': None}
+                     'execute_steps': steps, 'started': time.time(), 'steps': 0, 'result': None}
         self._next_id += 1
         self._stop = False
         self.run_thread = threading.Thread(target=self._run_worker, args=(self._env,), daemon=True)
@@ -256,5 +263,6 @@ class VlaServer:
         state = ('loading' if self.agent is None or self._model['loading'] else 'idle' if self._run is None
                  else 'homing' if self._homing else 'running')
         return {'ok': True, 'marty': 'up' if self._marty_up() else 'down', 'state': state,
-                'model': dict(self._model), 'run': dict(self._run) if self._run else None,
+                'model': {**self._model, 'chunk_size': self.agent.chunk_size if self.agent else None},
+                'run': dict(self._run) if self._run else None,
                 'last': dict(self._last) if self._last else None}

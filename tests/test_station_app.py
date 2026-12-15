@@ -440,3 +440,12 @@ def test_pad_posts_reach_the_station_pad():
 def test_pad_post_without_a_browser_pad_is_404():
     _, client = app_with()
     assert client.post('/api/pad', json={'browser': 'a'}).status_code == 404
+
+
+def test_a_run_passes_its_execute_steps_to_lab():
+    # Lab checks the value against the loaded model's chunk, so it goes through as sent
+    client, sent = vla_app(reply={'ok': True})
+    client.post('/api/vla/run', json={'text': 'pick up the cube', 'execute_steps': 16})
+    client.post('/api/vla/run', json={'text': 'pick up the cube'})
+    assert sent == [{'kind': 'run', 'text': 'pick up the cube', 'source': 'station', 'execute_steps': 16},
+                    {'kind': 'run', 'text': 'pick up the cube', 'source': 'station'}]

@@ -452,6 +452,7 @@ showTab('hud');  // a reloaded page puts the recorder back in record mode
 // The policy runs on lab; the station relays these requests to it (/api/vla/*).
 let runStatus = null;
 let runModelPath;  // the loaded checkpoint the dropdown was last built for
+const ADD_NEW = '__add_new__';  // the dropdown's last entry: shows the path field
 async function vla(path, body) {
   try {
     const r = await fetch('/api/vla/' + path, body === undefined ? {} : {
@@ -470,15 +471,25 @@ async function refreshCheckpoints() {
   const sel = $('run-ckpt');
   if (!body.ok) { sel.replaceChildren(); return; }
   const keep = sel.value;
-  sel.replaceChildren(...body.checkpoints.map(c => {
-    const o = document.createElement('option');
-    o.value = c.path;
-    o.textContent = `${c.name} · ${ago(c.modified)}` + (c.path === body.loaded ? ' · LOADED' : '');
-    return o;
-  }));
+  const option = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; return o; };
+  const listed = body.checkpoints.map(c =>
+    option(c.path, `${c.name} · ${ago(c.modified)}` + (c.path === body.loaded ? ' · LOADED' : '')));
   const paths = body.checkpoints.map(c => c.path);
-  sel.value = paths.includes(keep) ? keep : (body.loaded && paths.includes(body.loaded) ? body.loaded : paths[0] || '');
+  // A model loaded by path (outside lab's checkpoint folders) stays pickable
+  if (body.loaded && !paths.includes(body.loaded)) {
+    listed.unshift(option(body.loaded, `${baseName(body.loaded)} · LOADED`));
+    paths.unshift(body.loaded);
+  }
+  sel.replaceChildren(...listed, option(ADD_NEW, '+ ADD NEW…'));
+  sel.value = paths.includes(keep) ? keep : (body.loaded || paths[0] || ADD_NEW);
+  showPathField();
 }
+function showPathField() {
+  const adding = $('run-ckpt').value === ADD_NEW;
+  $('run-path-field').hidden = !adding;
+  if (adding && document.activeElement !== $('run-path')) $('run-path').focus();
+}
+$('run-ckpt').onchange = showPathField;
 async function pollRun() {
   if (tab !== 'run') return;
   runStatus = await vla('status');
@@ -498,6 +509,11 @@ function renderRun() {
   $('run-model-msg').textContent = m.error || '';
   $('run-model-msg').className = m.error ? 'bad' : '';
   if (up && !m.loading && m.path !== runModelPath) { runModelPath = m.path; refreshCheckpoints(); }
+  // Steps per plan: 1 .. the loaded model's chunk (20 Hz, so 8 steps = 0.4 s)
+  const chunk = m.chunk_size || 8, steps = $('run-steps');
+  steps.max = chunk;
+  if (Number(steps.value) > chunk) steps.value = chunk;
+  $('run-steps-hint').textContent = `of ${chunk} predicted · ${(Number(steps.value) / 20).toFixed(2)} s`;
   const idle = up && st.state === 'idle';
   $('run-load').disabled = !idle;
   $('run-go').disabled = !idle || st.marty !== 'up' || !m.path;
@@ -510,7 +526,8 @@ function renderRun() {
   const r = up && st.run;
   $('run-now').textContent = r ? `#${r.id} “${r.text}”` : '—';
   const l = up && st.last;
-  $('run-last').textContent = l ? `#${l.id} “${l.text}” → ${l.result} · ${l.steps} steps` : '—';
+  $('run-last').textContent = l ? `#${l.id} “${l.text}” → ${l.result} · ${l.steps} steps`
+    + (l.execute_steps ? ` · ${l.execute_steps} per plan` : '') : '—';
 }
 async function runAction(path, body, msg) {
   $('run-msg').textContent = msg || '';
@@ -520,14 +537,20 @@ async function runAction(path, body, msg) {
   renderRun();
 }
 $('run-load').onclick = () => {
-  const path = $('run-path').value.trim() || $('run-ckpt').value;
-  if (path) runAction('load', { path }, `loading ${baseName(path)}…`);
+  const path = $('run-ckpt').value === ADD_NEW ? $('run-path').value.trim() : $('run-ckpt').value;
+  if (!path) { $('run-msg').textContent = 'type a path on lab first'; return; }
+  runAction('load', { path }, `loading ${baseName(path)}…`);
 };
 $('run-go').onclick = () => {
   const text = $('run-text').value.trim();
   if (!text) { $('run-msg').textContent = 'type a command first'; return; }
-  runAction('run', { text });
+  const steps = Number($('run-steps').value);
+  if (!Number.isInteger(steps) || steps < 1 || steps > Number($('run-steps').max)) {
+    $('run-msg').textContent = `steps per plan: 1-${$('run-steps').max}`; return;
+  }
+  runAction('run', { text, execute_steps: steps });
 };
+$('run-steps').oninput = renderRun;
 $('run-text').onkeydown = e => { if (e.key === 'Enter' && !$('run-go').disabled) $('run-go').onclick(); };
 $('run-stop').onclick = () => runAction('stop', {});
 $('run-home').onclick = async () => {

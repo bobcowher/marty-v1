@@ -13,7 +13,7 @@ import threading
 
 
 from marty_gym.protocol import INBOX_PORT
-from vla_server.core import VlaServer, is_checkpoint, read_choice
+from vla_server.core import EXECUTE_STEPS, VlaServer, is_checkpoint, read_choice
 from vla_server.gpu import check_gpu, use_gpu
 from vla_server.wire import bind_inbox, serve
 
@@ -23,11 +23,9 @@ def open_marty(host):
     return make_env('live', host=host, client_name=f'vla@{socket.gethostname()}')  # as play.py
 
 
-# As scripts/play.py runs the policy: predict a chunk, run 8 steps of it before looking again.
-# Agent's own default runs 4, which dithers between directions on the arm. The chunk size is
-# the checkpoint's own (chunk_size_of): a chunk-32 model still replans every 8 steps.
+# The chunk size is the checkpoint's own (chunk_size_of); each run sets how much of it to
+# execute (core.EXECUTE_STEPS unless the RUN tab asks for other).
 CHUNK_SIZE = 8
-EXECUTE_STEPS = 8
 N_ACTIONS = 6
 
 

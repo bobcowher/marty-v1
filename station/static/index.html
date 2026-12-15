@@ -114,10 +114,13 @@
       <label class="field">CHECKPOINT
         <select id="run-ckpt"></select>
       </label>
-      <label class="field">OR A PATH ON LAB
+      <label class="field" id="run-path-field" hidden>PATH ON LAB
         <input id="run-path" type="text" placeholder="/home/…/checkpoints/something.pth" autocomplete="off" spellcheck="false">
       </label>
       <div class="run-load"><button id="run-load">LOAD</button> <span id="run-model-msg"></span></div>
+      <label class="field">STEPS PER PLAN
+        <span class="run-steps"><input id="run-steps" type="number" min="1" max="8" step="1" value="8"> <span id="run-steps-hint" class="dim"></span></span>
+      </label>
       <label class="field">COMMAND
         <input id="run-text" type="text" maxlength="200" placeholder="pick up the orange cube" autocomplete="off">
       </label>

@@ -166,7 +166,10 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         if kind == 'load':
             return ask_lab({'kind': 'load', 'path': str(body.get('path', ''))})
         if kind == 'run':
-            return ask_lab({'kind': 'run', 'text': str(body.get('text', '')), 'source': 'station'})
+            msg = {'kind': 'run', 'text': str(body.get('text', '')), 'source': 'station'}
+            if 'execute_steps' in body:
+                msg['execute_steps'] = body['execute_steps']  # lab checks it against the model's chunk
+            return ask_lab(msg)
         if kind == 'stop':
             return ask_lab({'kind': 'stop'})
         abort(404)

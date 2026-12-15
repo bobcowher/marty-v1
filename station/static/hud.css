@@ -200,6 +200,8 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 .field select { font: inherit; font-size: 14px; color: var(--white); background: var(--bg); border: 1px solid var(--line); padding: 6px 8px; }
 #run-panel { flex: 1; display: flex; flex-direction: column; gap: 12px; padding-top: 26px; }
 .run-load { display: flex; align-items: center; gap: 12px; }
+.run-steps { display: flex; align-items: center; gap: 12px; }
+#run-steps { width: 5em; }
 .run-load button { padding: 8px 18px; }
 #run-model-msg { color: var(--dim); }
 #run-model-msg.bad, #run-msg { color: var(--amber); }
