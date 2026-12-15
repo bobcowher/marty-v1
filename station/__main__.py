@@ -11,6 +11,7 @@ is up it checks in with the VLA server for it. --no-relay for a second station o
 """
 import argparse
 import os
+import socket
 import threading
 
 from station.app import create_app
@@ -18,7 +19,7 @@ from station.browser_pad import BrowserPad, PadSwitch
 from vla_server.cli import DEFAULT_LAB, request
 from station.control import ControlLoop, SnapshotPad, say
 from station.recorder import DemoRecorder, git_commit
-from vla_server.checkin import checkin_loop
+from vla_server.checkin import address_toward, checkin_loop
 
 CONTROL_HZ = 20
 
@@ -56,8 +57,20 @@ def make_station(marty, pad, root='dataset', no_gripper=False, video_min_gap_s=0
 MARTY_UP_S = 2.0  # marty counts as up while its newest state is younger than this
 
 
-def start_relay(marty, robot, lab, relay_cls=None, checkin=checkin_loop):
-    """Serve marty's ports here (MartyRelay) and, with a lab, check in for marty while it's up."""
+def on_this_machine(lab, resolve=socket.gethostbyname, mine=address_toward):
+    """Whether the VLA server at lab ("host:port") runs on this machine."""
+    try:
+        ip = resolve(lab.rsplit(':', 1)[0])
+        return ip.startswith('127.') or ip == mine(lab)
+    except OSError:
+        return False
+
+
+def start_relay(marty, robot, lab, relay_cls=None, checkin=checkin_loop, here=on_this_machine):
+    """Serve marty's ports here (MartyRelay) and check in for marty while it's up, when the
+    VLA server at lab is on this machine. Only one station may: the VLA server reopens its
+    marty link whenever the checked-in name changes, and a desktop station and lab's would
+    take turns. Relaying is only worth it beside the VLA server anyway."""
     import zmq
     if relay_cls is None:
         from station.relay import MartyRelay as relay_cls
@@ -67,7 +80,7 @@ def start_relay(marty, robot, lab, relay_cls=None, checkin=checkin_loop):
         raise SystemExit(f"marty's ports (5557-5560) are taken on this machine ({e}): "
                          "another station? Run with --no-relay") from None
     relay.start()
-    if lab:
+    if lab and here(lab):
         threading.Thread(target=checkin, args=(lab, None), daemon=True,
                          kwargs={'up': lambda: marty.state_age_s() < MARTY_UP_S, 'log': say}).start()
     return relay

@@ -130,7 +130,8 @@ def test_start_relay_checks_in_while_marty_is_up():
         calls.append((lab, host, up))
         done.set()
     marty = AgedMarty(0.5)
-    relay = start_relay(marty, 'marty.local', 'lab.local:5570', relay_cls=FakeRelay, checkin=checkin)
+    relay = start_relay(marty, 'marty.local', 'lab.local:5570', relay_cls=FakeRelay, checkin=checkin,
+                        here=lambda lab: True)
     assert relay.started and relay.robot == 'marty.local'
     assert done.wait(2)
     lab, host, up = calls[0]
@@ -155,3 +156,23 @@ def test_taken_ports_say_no_relay():
         raise zmq.ZMQError(98, 'Address already in use')
     with pytest.raises(SystemExit, match='--no-relay'):
         start_relay(AgedMarty(0.5), 'marty.local', None, relay_cls=taken)
+
+
+def test_a_station_away_from_the_vla_server_does_not_check_in():
+    # The desktop's recording station and lab's would take turns naming themselves, and the
+    # VLA server reopens its marty link whenever the name changes: only the one beside it does
+    from station.__main__ import start_relay
+    calls = []
+    start_relay(AgedMarty(0.5), 'marty.local', 'lab.local:5570', relay_cls=FakeRelay,
+                checkin=lambda *a, **k: calls.append(a), here=lambda lab: False)
+    assert calls == []
+
+
+def test_on_this_machine_means_loopback_or_our_own_address():
+    from station.__main__ import on_this_machine
+    assert on_this_machine('127.0.0.1:5570', resolve=lambda h: '127.0.0.1', mine=lambda lab: '127.0.0.1')
+    assert on_this_machine('lab.local:5570', resolve=lambda h: '192.168.1.30', mine=lambda lab: '192.168.1.30')
+    assert not on_this_machine('lab.local:5570', resolve=lambda h: '192.168.1.30', mine=lambda lab: '192.168.1.58')
+    def unresolvable(h):
+        raise OSError('Name or service not known')
+    assert not on_this_machine('lab.local:5570', resolve=unresolvable, mine=lambda lab: '192.168.1.58')
