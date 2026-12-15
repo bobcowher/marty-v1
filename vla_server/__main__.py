@@ -14,6 +14,7 @@ import threading
 
 from marty_gym.protocol import INBOX_PORT
 from vla_server.core import EXECUTE_STEPS, VlaServer, is_checkpoint, read_choice
+from vla_server.fetch import BEEKEEPER, PROJECT, fetch_loop
 from vla_server.gpu import check_gpu, use_gpu
 from vla_server.wire import bind_inbox, serve
 
@@ -89,6 +90,8 @@ def main(argv=None):
                    help='remembers the last checkpoint loaded')
     p.add_argument('--gpu', default='3060', help='part of the card name, as nvidia-smi shows it')
     p.add_argument('--port', type=int, default=INBOX_PORT)
+    p.add_argument('--beekeeper', default=BEEKEEPER,
+                   help="where finished training runs' models are fetched from ('' to not fetch)")
     args = p.parse_args(argv)
 
     use_gpu(args.gpu)  # before torch is imported anywhere
@@ -100,6 +103,9 @@ def main(argv=None):
     sock = bind_inbox(args.port)
     stop = threading.Event()
     threading.Thread(target=serve, args=(server, sock, stop), daemon=True).start()
+    if args.beekeeper:
+        threading.Thread(target=fetch_loop, args=(args.beekeeper, PROJECT, os.path.expanduser(dirs[0])),
+                         daemon=True).start()
     print(f"VLA server on port {args.port}: loading the policy", flush=True)
 
     recorded = read_choice(state_file)

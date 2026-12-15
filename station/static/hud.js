@@ -492,6 +492,8 @@ function showPathField() {
   if (adding && document.activeElement !== $('run-path')) $('run-path').focus();
 }
 $('run-ckpt').onchange = showPathField;
+// A run that finishes training shows up without a reload; never redraw the list under an open menu
+setInterval(() => { if (tab === 'run' && document.activeElement !== $('run-ckpt')) refreshCheckpoints(); }, 30000);
 async function pollRun() {
   if (tab !== 'run') return;
   runStatus = await vla('status');
