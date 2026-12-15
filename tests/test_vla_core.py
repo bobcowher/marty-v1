@@ -18,6 +18,7 @@ class FakeEnv:
         self.home_error = self.observe_error = None
         self.frame_age_ms = 50.0
         self.obs_age_ms = 20.0
+        self.client_name, self.state = 'vla@test', {}
 
     def observe(self):
         self.observes += 1
@@ -28,7 +29,7 @@ class FakeEnv:
     def step(self, action):
         self.steps += 1
         return {'frame': None}, 0.0, False, False, {'frame_age_ms': self.frame_age_ms,
-                                                    'obs_age_ms': self.obs_age_ms}
+                                                    'obs_age_ms': self.obs_age_ms, 'state': self.state}
 
     def reset(self):
         self.resets += 1
@@ -510,3 +511,19 @@ def test_status_says_how_long_the_loaded_model_plans(rig):
     server, _, _ = rig
     server.set_agent(FakeAgent(chunk_size=32), 'test.pth')
     assert server.handle({'kind': 'status'})['model']['chunk_size'] == 32
+
+
+@pytest.mark.parametrize('state', [{'homing': True, 'control': {}},
+                                   {'homing': False, 'control': {'locked_out': ['vla@test']}}])
+def test_homing_ends_the_run_and_nothing_homes_again(state):
+    # Someone pressed HOME: that ends the command, it doesn't pause it
+    env = FakeEnv()
+    env.client_name, env.state = 'vla@test', state
+    assert run_command(FakeAgent(), env, 'x', never) == ('stopped: marty was sent home', 1)
+    assert env.resets == 0
+
+
+def test_another_client_being_locked_out_does_not_end_the_run():
+    env = FakeEnv()
+    env.client_name, env.state = 'vla@test', {'homing': False, 'control': {'locked_out': ['station@x']}}
+    assert run_command(FakeAgent(stop_after=3), env, 'x', never) == ('done', 3)

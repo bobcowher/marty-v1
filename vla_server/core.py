@@ -41,6 +41,11 @@ class GuardedEnv:
         info = out[4]
         if max(info['frame_age_ms'], info['obs_age_ms']) > STALE_MS:
             raise RunEnded('lost marty')  # don't drive on a frozen picture or state
+        # Someone homed the arm: that ends the command. main.py ignores our actions from then
+        # on anyway (ControlLink.lock_out); this stops the policy and tells the page why.
+        state = info['state']
+        if state.get('homing') or self._env.client_name in (state.get('control') or {}).get('locked_out', ()):
+            raise RunEnded('stopped: marty was sent home')
         return out
 
     def __getattr__(self, name):

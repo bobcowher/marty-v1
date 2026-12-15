@@ -106,6 +106,8 @@ while True:
     if calibration.active and homing:
         homing = False  # calibrating a joint from the dashboard stops homing
         print("HOME: cancelled by calibration")
+    if homing:
+        link.lock_out(keep=home_requester)
     sent = None  # what the arm got this loop (after limits), for the dashboard
     source, action = arbitrate(action_from(pad_state), homing, calibration.active, link.client_action())
 
