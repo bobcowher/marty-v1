@@ -67,12 +67,19 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
     }
 
 
-def handle(cmd, calibration, session=None, start_check=lambda: None, bt=None):
+def handle(cmd, calibration, session=None, start_check=lambda: None, bt=None, speaker=None):
     """Run one dashboard command; {'ok': True} or {'ok': False, 'error': ...}.
 
     bt commands ({'cmd': 'bt', 'action': ..., 'mac': ...}) go to a BtWorker, which never
-    blocks: 'devices' answers with its snapshot, the rest start a job."""
+    blocks: 'devices' answers with its snapshot, the rest start a job.
+    volume ({'cmd': 'volume'[, 'level': percent]}) reads or sets the speaker (core.speaker),
+    which also never blocks."""
     name = cmd.get('cmd')
+    if name == 'volume':
+        if speaker is None:
+            return {'ok': False, 'error': 'no speaker'}
+        error = speaker.set(cmd['level']) if 'level' in cmd else None
+        return {'ok': True, 'level': speaker.level} if error is None else {'ok': False, 'error': error}
     if name == 'bt':
         if bt is None:
             return {'ok': False, 'error': 'no bluetooth'}

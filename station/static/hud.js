@@ -439,6 +439,8 @@ async function showTab(name) {
   if (name === 'record') refreshStats();
   $('arm-panel').hidden = name !== 'hud';
   $('controller-panel').hidden = name !== 'hud';
+  $('speaker-panel').hidden = name !== 'hud';
+  if (name === 'hud') refreshVolume();
   $('record-panel').hidden = name !== 'record';
   $('run-panel').hidden = name !== 'run';
   if (name === 'run') { refreshCheckpoints(); pollRun(); }
@@ -1050,3 +1052,27 @@ function renderPadWhere(p) {
   w.textContent = text;
   w.className = wait ? 'wait' : '';
 }
+
+// ---- SPEAKER: marty's volume (main.py runs amixer on a thread, then beeps at the new level)
+
+function showVolume(reply) {
+  const ok = reply && reply.ok;
+  $('volume').disabled = !ok;
+  if (ok) { $('volume').value = reply.level; $('volume-value').textContent = reply.level + '%'; }
+  $('volume-status').textContent = ok ? '' : (reply && reply.error) || 'marty not reachable';
+  if (!ok) $('volume-value').textContent = '—';
+}
+
+async function refreshVolume() {
+  try { showVolume(await (await fetch('/api/volume')).json()); }
+  catch (e) { showVolume(null); }
+}
+
+$('volume').oninput = () => { $('volume-value').textContent = $('volume').value + '%'; };
+$('volume').onchange = async () => {   // on release, not every step of the drag
+  const level = parseInt($('volume').value, 10);
+  try {
+    showVolume(await (await fetch('/api/volume', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ level }) })).json());
+  } catch (e) { showVolume(null); }
+};

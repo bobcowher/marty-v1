@@ -135,6 +135,14 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     def calibrate(joint):
         return send({'cmd': 'calibrate', 'joint': joint})
 
+    @app.get('/api/volume')
+    def volume():
+        return send({'cmd': 'volume'})
+
+    @app.post('/api/volume')
+    def set_volume():
+        return send({'cmd': 'volume', 'level': (request.get_json(silent=True) or {}).get('level')})
+
     @app.post('/api/home_gripper')
     def home_gripper():
         return send({'cmd': 'home_gripper'}, timeout_s=home_timeout_s)

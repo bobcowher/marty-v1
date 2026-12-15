@@ -134,6 +134,16 @@
         marty's own pad always wins.</div>
     </section>
 
+    <section id="speaker-panel" class="panel">
+      <div class="label">SPEAKER</div>
+      <div class="speaker-row">
+        <input id="volume" type="range" min="0" max="100" step="1" value="40" disabled
+               title="marty's speaker volume; marty beeps at the new level">
+        <span id="volume-value">—</span>
+      </div>
+      <div id="volume-status" class="small dim"></div>
+    </section>
+
     <section id="controller-panel" class="panel">
       <div class="label">STATION PAD <span id="pad-where"></span></div>
       <svg id="pad" viewBox="0 0 300 160" preserveAspectRatio="xMidYMid meet"></svg>

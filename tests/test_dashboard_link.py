@@ -198,3 +198,20 @@ def test_handle_routes_bt_commands(arm):
     assert handle({'cmd': 'bt', 'action': 'pair', 'mac': 'AA:BB:CC:DD:EE:FF'}, cal, bt=bt) == {'ok': True, 'job': 1}
     assert bt.requests == [('pair', 'AA:BB:CC:DD:EE:FF')]
     assert handle({'cmd': 'bt', 'action': 'devices'}, cal)['ok'] is False   # no worker
+
+
+def test_handle_reads_and_sets_the_speaker_volume(arm):
+    class Sp:
+        level = 40
+
+        def set(self, level):
+            if level == 999:
+                return 'volume must be a whole number 0-100'
+            self.level = level
+    sp = Sp()
+    cal = Calibration(arm, say=lambda t: None)
+    assert handle({'cmd': 'volume'}, cal, speaker=sp) == {'ok': True, 'level': 40}
+    assert handle({'cmd': 'volume', 'level': 60}, cal, speaker=sp) == {'ok': True, 'level': 60}
+    assert handle({'cmd': 'volume', 'level': 999}, cal, speaker=sp) == {
+        'ok': False, 'error': 'volume must be a whole number 0-100'}
+    assert handle({'cmd': 'volume'}, cal)['ok'] is False   # no speaker

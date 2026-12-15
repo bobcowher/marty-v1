@@ -262,3 +262,7 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 #bt-list .name { flex: 1; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #bt-list .mac { color: var(--dim); font-size: 10px; }
 #bt-list button { font-size: 10px; padding: 2px 6px; }
+
+.speaker-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+#volume { flex: 1; accent-color: var(--cyan); }
+#volume-value { min-width: 3.5em; text-align: right; color: var(--white); }

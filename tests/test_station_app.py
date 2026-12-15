@@ -449,3 +449,21 @@ def test_a_run_passes_its_execute_steps_to_lab():
     client.post('/api/vla/run', json={'text': 'pick up the cube'})
     assert sent == [{'kind': 'run', 'text': 'pick up the cube', 'source': 'station', 'execute_steps': 16},
                     {'kind': 'run', 'text': 'pick up the cube', 'source': 'station'}]
+
+
+def test_volume_reads_and_sets_marty_speaker():
+    level = {'n': 40}
+
+    def reply(cmd):
+        if cmd.get('cmd') == 'volume' and 'level' in cmd:
+            level['n'] = cmd['level']
+        return {'ok': True, 'level': level['n']}
+    marty, client = app_with(FakeMarty(reply))
+    assert client.get('/api/volume').get_json() == {'ok': True, 'level': 40}
+    assert client.post('/api/volume', json={'level': 65}).get_json() == {'ok': True, 'level': 65}
+    assert {'cmd': 'volume', 'level': 65} in marty.received
+
+
+def test_volume_says_when_marty_is_not_answering():
+    _, client = app_with(FakeMarty(lambda cmd: {'ok': False, 'error': 'main.py not responding'}))
+    assert client.get('/api/volume').status_code == 504
