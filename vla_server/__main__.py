@@ -24,23 +24,61 @@ def open_marty(host):
     return make_env('live', host=host, client_name=f'vla@{socket.gethostname()}')  # as play.py
 
 
-# As scripts/play.py runs the policy: predict 8 steps, run all 8 before looking again.
-# Agent's own default runs 4, which dithers between directions on the arm.
+# As scripts/play.py runs the policy: predict a chunk, run 8 steps of it before looking again.
+# Agent's own default runs 4, which dithers between directions on the arm. The chunk size is
+# the checkpoint's own (chunk_size_of): a chunk-32 model still replans every 8 steps.
 CHUNK_SIZE = 8
 EXECUTE_STEPS = 8
+N_ACTIONS = 6
 
 
-def build_agent(vla_repo):
+def build_agent(vla_repo, chunk_size=CHUNK_SIZE):
     """marty-v1-vla's Agent with its base model and no checkpoint yet."""
     sys.path.insert(0, os.path.abspath(os.path.expanduser(vla_repo)))
     from agent import Agent  # marty-v1-vla: read-only to us
     return Agent(eval=True, max_buffer_size=1,  # no data loaded, so no 100k-frame buffer
-                 chunk_size=CHUNK_SIZE, execute_steps=EXECUTE_STEPS)
+                 chunk_size=chunk_size, execute_steps=min(EXECUTE_STEPS, chunk_size))
+
+
+def chunk_size_of(checkpoint):
+    """The action chunk a checkpoint was trained with: its action head's outputs are
+    N_ACTIONS per step (48 for 8 steps, 192 for 32). The file doesn't say it any other way."""
+    outputs = checkpoint['trainable']['lm_head.output.bias'].shape[0]
+    if outputs % N_ACTIONS:
+        raise ValueError(f"action head has {outputs} outputs, not a whole number of {N_ACTIONS}-action steps")
+    return outputs // N_ACTIONS
+
+
+def read_checkpoint(path):
+    import torch
+    return torch.load(path, map_location='cpu')  # as marty-v1-vla's load_the_model reads it
+
+
+class AgentSwitcher:
+    """The server's apply_checkpoint: loads a checkpoint into server.agent, first building an
+    agent of the checkpoint's chunk size when the current one differs. A failed load leaves
+    the old agent in place (the server then reloads its previous checkpoint into it)."""
+
+    def __init__(self, server, build, read=read_checkpoint):
+        self.server = server
+        self.build = build    # build(chunk_size) -> a fresh Agent
+        self.read = read      # read(path) -> the checkpoint dict
+
+    def __call__(self, path):
+        chunk = chunk_size_of(self.read(path))
+        agent = self.server.agent
+        if agent is None or agent.chunk_size != chunk:
+            print(f"Policy: building a {chunk}-step agent for {os.path.basename(path)}", flush=True)
+            agent = self.build(chunk)
+        agent.vlm.load_the_model(path)
+        self.server.agent = agent
 
 
 def load_agent(vla_repo, checkpoint):
-    agent = build_agent(vla_repo)
-    agent.vlm.load_the_model(os.path.expanduser(checkpoint))
+    """An agent with checkpoint loaded, built at the checkpoint's own chunk size."""
+    path = os.path.expanduser(checkpoint)
+    agent = build_agent(vla_repo, chunk_size_of(read_checkpoint(path)))
+    agent.vlm.load_the_model(path)
     return agent
 
 
@@ -59,19 +97,21 @@ def main(argv=None):
     use_gpu(args.gpu)  # before torch is imported anywhere
     dirs = args.checkpoint_dir or [os.path.join(args.vla_repo, 'checkpoints')]
     state_file = os.path.expanduser(args.state_file)
-    server = VlaServer(open_marty, apply_checkpoint=lambda path: server.agent.vlm.load_the_model(path),
+    server = VlaServer(open_marty, apply_checkpoint=lambda path: switch(path),
                        checkpoint_dirs=dirs, state_file=state_file)
+    switch = AgentSwitcher(server, build=lambda chunk: build_agent(args.vla_repo, chunk))
     sock = zmq.Context.instance().socket(zmq.REP)
     sock.bind(f'tcp://*:{args.port}')
     stop = threading.Event()
     threading.Thread(target=serve, args=(server, sock, stop), daemon=True).start()
     print(f"VLA server on port {args.port}: loading the policy", flush=True)
 
-    agent = build_agent(args.vla_repo)
-    print(f"Policy on {check_gpu(args.gpu)}", flush=True)
-    server.set_agent(agent)
     recorded = read_choice(state_file)
     first = recorded if is_checkpoint(recorded) else args.checkpoint
+    # Built at the first checkpoint's chunk size, so loading it doesn't build a second one
+    agent = build_agent(args.vla_repo, chunk_size_of(read_checkpoint(os.path.expanduser(first))) if first else CHUNK_SIZE)
+    print(f"Policy on {check_gpu(args.gpu)}", flush=True)
+    server.set_agent(agent)
     if first:
         print(f"Checkpoint {first}: {server.handle({'kind': 'load', 'path': first})}", flush=True)
     else:
