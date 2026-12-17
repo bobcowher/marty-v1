@@ -607,6 +607,7 @@ function renderRecord() {
   const task = $('task');
   task.disabled = !sess || phase !== 'idle';
   if (sess && document.activeElement !== task && task.value !== sess.task) task.value = sess.task;
+  if (sess && sess.task !== statsTask) { statsTask = sess.task; refreshStats(); }
   for (const [id, phases] of Object.entries(PHASE_BUTTONS)) {
     $(id).disabled = busy || !sess || !phases.includes(phase) || (id === 'rec-start' && (!rec || !sess.task));
   }
@@ -618,10 +619,13 @@ function renderRecord() {
 // demo is kept: the files only change then, so nothing polls.
 const fmtMin = s => (s / 60).toFixed(1);
 const fmtSize = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
+let statsTask = null;      // marty's task when the table was last asked for: its row is highlighted
 let statsEditing = false;  // a task name is being edited: a refresh would wipe the input
 async function refreshStats() {
   if (statsEditing) return;    // finishing the edit refreshes
-  const task = $('task').value;  // mirrors the session's task unless being typed
+  // marty's own task, which demos are saved under. Not the box: just after a click it can
+  // still show the old one, and the highlight stayed there (2026-12-16).
+  const task = S && S.session ? S.session.task : '';
   const seq = ++statsSeq;
   let body;
   try { body = await (await fetch('/api/stats?task=' + encodeURIComponent(task))).json(); } catch (e) { return; }
@@ -757,8 +761,7 @@ async function sendTask() {
     const body = await r.json();
     if (!body.ok) lastError = body.error;
   } catch (e) { lastError = 'dashboard not reachable'; }
-  render();
-  refreshStats();
+  render();  // the table follows when marty's state shows the new task (renderRecord)
 }
 // A past task, clicked in the DATASET panel, becomes the task to record (not mid-demo)
 function loadTask(description) {
