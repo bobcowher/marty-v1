@@ -458,3 +458,30 @@ def test_the_page_cannot_home_mid_demo(rig):
     start_demo(env, pad, rec)
     with pytest.raises(RuntimeError):
         rec.request_home()
+
+
+@pytest.mark.parametrize('demos_before', [1, 5])
+def test_records_after_marty_restarts(rig, demos_before):
+    """marty's episode count starts again at 0 with main.py; the station's last one doesn't
+    (2026-12-16: it stayed at 38, and no demo was recorded until marty passed it)."""
+    env, pad, rec, _ = rig
+    for _ in range(demos_before):
+        start_demo(env, pad, rec)
+        env._apply('discard')
+        rec.tick()
+    env.session.update(phase='idle', episode=0, event_seq=0, last_event=None)  # marty rebooted
+    rec.tick()
+    start_demo(env, pad, rec)
+    press(pad, rec, 'Start')
+    assert rec.mode == 'done_hold'
+
+
+def test_a_dropped_demo_still_shown_as_recording_does_not_begin_again(rig):
+    """After a drop, states from before the discard still say recording: same episode, same demo."""
+    env, pad, rec, _ = rig
+    start_demo(env, pad, rec)
+    press(pad, rec, 'Back')
+    assert rec.mode == 'idle'
+    env.session['phase'] = 'recording'
+    rec.tick()
+    assert rec.mode == 'idle'

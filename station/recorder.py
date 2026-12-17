@@ -110,6 +110,8 @@ class DemoRecorder:
             return
 
         self._drive(self._pad_action(pad_state))  # between demos the pad just drives
+        if session.get('episode', self.last_episode) < self.last_episode:
+            self.last_episode = 0  # main.py restarted and counts from 0 again
         if phase == 'recording' and session.get('episode', 0) > self.last_episode:
             self._begin(session)
         elif self.pad.pressed('Start') and phase == 'idle' and not self.run_mode:
