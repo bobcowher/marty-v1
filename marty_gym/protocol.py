@@ -19,6 +19,7 @@ STATE_PORT = 5557
 COMMAND_PORT = 5558
 CAMERA_PORT = 5559
 CONTROL_PORT = 5560
+INBOX_PORT = 5570    # on lab: the VLA server's command inbox (vla_server), REQ/REP JSON
 N_ACTIONS = 6
 SESSION_COMMANDS = ('start', 'done', 'held', 'keep', 'discard', 'fumble')
 KINDS = ('action', 'hello', 'session', 'home')

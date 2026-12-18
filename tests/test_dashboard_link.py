@@ -155,7 +155,7 @@ def test_state_carries_session_control_and_clients(arm):
         link.close()
     json.dumps(s)
     assert s['protocol'] == 2
-    assert s['control'] == {'client': None, 'age_ms': None, 'link_stops': 0}
+    assert s['control'] == {'client': None, 'age_ms': None, 'link_stops': 0, 'locked_out': []}
     assert s['clients'] == []
     assert s['session']['phase'] == 'idle'
     assert s['action_source'] == 'client' and s['homes_completed'] == 2

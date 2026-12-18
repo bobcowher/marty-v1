@@ -38,10 +38,11 @@ def test_first_action_claims_control_and_others_are_ignored(rig):
     assert link.state()['client'] == 'A'
 
 
-def test_action_held_100ms_then_dropped(rig):
+def test_action_held_250ms_then_dropped(rig):
+    # Covers a VLA re-plan on the 3060 (predict median 113 ms, p95 146 ms) without stopping
     link, send, now = rig
     send(action_msg('A', 1, MOVE))
-    now[0] += 0.09
+    now[0] += 0.24
     assert link.client_action() is not None
     now[0] += 0.02
     assert link.client_action() is None
@@ -50,7 +51,7 @@ def test_action_held_100ms_then_dropped(rig):
 def test_hold_expiry_mid_motion_counts_a_link_stop(rig):
     link, send, now = rig
     send(action_msg('A', 1, MOVE))
-    now[0] += 0.11
+    now[0] += 0.26
     assert link.client_action() is None
     assert link.pop_link_stop() is True
     assert link.pop_link_stop() is False
@@ -60,7 +61,7 @@ def test_hold_expiry_mid_motion_counts_a_link_stop(rig):
 def test_zero_action_expiring_is_not_a_link_stop(rig):
     link, send, now = rig
     send(action_msg('A', 1, ZERO))
-    now[0] += 0.11
+    now[0] += 0.26
     assert link.client_action() is None
     assert link.pop_link_stop() is False
 
@@ -131,3 +132,76 @@ def test_client_used_when_nothing_else():
     source, action = arbitrate(None, False, False, CLIENT)
     assert source == 'client' and action is CLIENT
     assert arbitrate(None, False, False, None) == (None, None)
+
+
+def test_hellos_alone_do_not_keep_control(rig):
+    # An idle station keeps saying hello; that must not hold the arm (review C1, 2026-12-13)
+    link, send, now = rig
+    send(action_msg('station', 1, MOVE))
+    for _ in range(3):
+        now[0] += 0.5
+        send(hello_msg('station', 2))
+    send(action_msg('vla', 1, [0, 0.3, 0, 0, 0, 0]))
+    assert link.state()['client'] == 'vla'
+
+
+def test_actions_keep_control_against_another_client(rig):
+    link, send, now = rig
+    send(action_msg('A', 1, MOVE))
+    now[0] += 0.5
+    send(action_msg('A', 2, MOVE))
+    now[0] += 0.9
+    send(action_msg('B', 1, [0, 0.3, 0, 0, 0, 0]))
+    assert link.state()['client'] == 'A'
+
+
+# ---- homing locks out whoever was driving -------------------------------------------------------
+# HOME on the robot homed it mid-run, then the policy, still sending, took the arm back (2026-12-15)
+
+def test_homing_locks_out_a_client_that_keeps_sending(rig):
+    link, send, now = rig
+    send(action_msg('vla', 1, MOVE))
+    link.lock_out()
+    assert link.client_action() is None
+    for seq in range(2, 40):                 # 20 Hz, long after the homing is over
+        now[0] += 0.05
+        send(action_msg('vla', seq, MOVE))
+        assert link.client_action() is None
+    assert link.state()['locked_out'] == ['vla'] and link.state()['client'] is None
+    assert link.pop_link_stop() is False     # not a network fault, and no stop mid-homing
+
+
+def test_a_locked_out_client_may_drive_again_after_a_second_of_quiet(rig):
+    link, send, now = rig
+    send(action_msg('vla', 1, MOVE))
+    link.lock_out()
+    now[0] += 0.9
+    send(action_msg('vla', 2, MOVE))         # not quiet long enough: the second starts over
+    now[0] += 0.9
+    send(hello_msg('vla', 3))                   # hellos aren't driving
+    assert link.client_action() is None
+    now[0] += 0.2
+    assert link.state()['locked_out'] == []
+    send(action_msg('vla', 4, MOVE))
+    assert list(link.client_action()) == MOVE
+
+
+def test_lock_out_covers_a_client_waiting_its_turn_but_not_the_one_that_asked_to_home(rig):
+    link, send, now = rig
+    send(action_msg('station', 1, MOVE))
+    send(action_msg('vla', 1, MOVE))         # ignored: the station is driving, but it is sending
+    link.lock_out(keep='station')
+    assert link.state()['locked_out'] == ['vla']
+    assert list(link.client_action()) == MOVE
+
+
+def test_main_locks_clients_out_on_every_loop_it_is_homing():
+    import ast
+    import os
+    tree = ast.parse(open(os.path.join(os.path.dirname(__file__), '..', 'main.py')).read())
+    loop = next(n for n in tree.body if isinstance(n, ast.While))
+    lines = [ast.unparse(n) for n in loop.body]
+    lock = lines.index('if homing:\n    link.lock_out(keep=home_requester)')
+    polled = next(i for i, l in enumerate(lines) if 'link.poll()' in l)
+    arbitrated = next(i for i, l in enumerate(lines) if 'arbitrate(' in l)
+    assert polled < lock < arbitrated

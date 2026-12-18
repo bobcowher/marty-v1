@@ -10,7 +10,8 @@ Consumers (a recorder, a policy, the dashboard) use camera/client.py.
     python -m camera.service
 
 Settings are fixed for training: 640x480 @ 30 fps, autofocus off (FOCUS),
-frame rate held at 30 in dim light. Auto exposure and white balance stay on.
+frame rate held at 30 in dim light, exposure and gain fixed (EXPOSURE, GAIN). Auto white balance
+stays on.
 """
 import glob
 import io
@@ -25,6 +26,12 @@ from camera.client import PORT, Frame, encode
 
 WIDTH, HEIGHT, FPS = 640, 360, 30  # 16:9 is the full sensor width; 4:3 modes crop the sides
 FOCUS = 0  # focus_absolute with autofocus off: 0 = far; set by eye for the arm's workspace
+# Manual exposure: with the camera on the wrist, a dark cube filling the frame drove auto exposure
+# to max gain (255) and blew out a third of the desk (2026-12-11). 333 (x100 us) is the longest
+# exposure at 30 fps; gain 100 picked by eye with Robert. Retune if the room's lighting changes.
+# Set at stream start the C920 holds exposure at 312, not 333 (6% darker, same every restart).
+EXPOSURE = 333
+GAIN = 100
 RETRY_S = 2.0
 JPEG_QUALITY = 80
 
@@ -47,8 +54,9 @@ def find_device():
 
 def apply_settings(device):
     """Fixed camera settings, so training data doesn't drift with the camera's auto modes."""
-    # Autofocus has to be off before the camera accepts a manual focus, so two calls
-    for controls in ("focus_automatic_continuous=0,exposure_dynamic_framerate=0", f"focus_absolute={FOCUS}"):
+    # Autofocus / auto exposure have to be off before the camera accepts manual values, so two calls
+    for controls in ("focus_automatic_continuous=0,exposure_dynamic_framerate=0,auto_exposure=1",
+                     f"focus_absolute={FOCUS},exposure_time_absolute={EXPOSURE},gain={GAIN}"):
         r = subprocess.run(['v4l2-ctl', '-d', device, '-c', controls], capture_output=True, text=True)
         print(f"Camera settings on {device}: {controls}" + (f" (v4l2-ctl: {r.stderr.strip()})" if r.returncode else ""))
 
@@ -61,7 +69,6 @@ def linuxpy_source(device, width=WIDTH, height=HEIGHT, fps=FPS):
     def open_source():
         dev = Device(device)
         dev.open()
-        apply_settings(device)
         capture = VideoCapture(dev)
         capture.set_format(width, height, 'MJPG')
         capture.set_fps(fps)
@@ -69,7 +76,11 @@ def linuxpy_source(device, width=WIDTH, height=HEIGHT, fps=FPS):
         def frames():
             try:
                 with capture:
+                    applied = False
                     for f in capture:
+                        if not applied:  # starting the stream resets exposure and gain: set them after
+                            apply_settings(device)
+                            applied = True
                         yield bytes(f.data), f.width, f.height
             finally:
                 dev.close()

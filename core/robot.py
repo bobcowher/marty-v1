@@ -33,19 +33,23 @@ ACTION_SIGN = [-1, -1, 1, 1, 1]
 JOINT_RANGES = {
     0: (-90.0, 90.0, 0.0),      # base: 0 = arm straight
     1: (-52.3, 102.7, -22.9),   # shoulder: 0 = vertical
-    2: (-5.8, 137.4, 0.0),      # elbow: 0 = at rest
+    2: (-4.0, 137.4, 0.0),      # elbow: 0 = at rest (was -5.8; went too far down, 2026-12-13)
     3: (-90.0, 90.0, -51.9),    # tilt: 0 = straight, no tilt
     4: (-90.0, 90.0, 0.0),      # spinner: 0 = straight
 }
 
 # Back homes one joint at a time in this order, to avoid running into things:
-# spinner, shoulder, base, elbow, tilt.
+# spinner, shoulder, base, elbow, tilt. Before the spinner: shoulder back to 20 deg,
+# tilt and elbow clear of it (below).
 HOME_ORDER = [4, 1, 0, 2, 3]
 # With the elbow at rest the spinner can't turn (Robert 2026-12-07), so before homing the
 # spinner the elbow moves out to this; it comes back to rest later in HOME_ORDER. Tilt at or
 # past its home toward -90 pins it too, so first tilt straightens to this far past home.
 ELBOW_SPINNER_CLEARANCE_DEG = 10.0
 TILT_SPINNER_CLEARANCE_DEG = 10.0
+# A failed grasp can leave the gripper pressed on the table, pinning the spinner (Robert
+# 2026-12-14): before anything else, a shoulder leaning forward past this comes back to it.
+SHOULDER_SPINNER_CLEARANCE_DEG = 20.0
 
 HOME_TOLERANCE_DEG = 1.0
 HOME_SLOW_DEG = 10.0     # start slowing down this far from home
@@ -356,6 +360,9 @@ class Arm():
                 return None
 
         spinner_off = 4 in homed and abs(homed[4]['home'] - pos[4]) > HOME_TOLERANCE_DEG
+        if spinner_off and 1 in homed and pos[1] > SHOULDER_SPINNER_CLEARANCE_DEG:
+            # Back, lifting the gripper off the table; shoulder goes on home later in HOME_ORDER
+            return self._move_toward_home(1, SHOULDER_SPINNER_CLEARANCE_DEG - pos[1])
         tilt_clear = homed[3]['home'] + TILT_SPINNER_CLEARANCE_DEG if 3 in homed else None
         if spinner_off and tilt_clear is not None and pos[3] < tilt_clear:
             # Tilt at home or toward -90 pins the spinner too (Robert 2026-12-07): straighten

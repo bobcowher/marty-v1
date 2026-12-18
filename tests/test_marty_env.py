@@ -205,3 +205,21 @@ def test_actions_sent_while_main_py_is_down_are_not_delivered_later():
         pull.close(0)
     finally:
         backend.close()
+
+
+def test_go_home_stops_waiting_when_told_to(env, robot):
+    # STOP or a lost marty during homing must end the wait at once (review I3, 2026-12-13);
+    # with no more hellos main.py drops a client's homing after HOME_ALIVE_S.
+    robot.answer_home = False
+    calls = []
+
+    def abort():
+        calls.append(1)
+        return 'stopped' if len(calls) >= 3 else None
+    start = time.monotonic()
+    assert env.unwrapped.go_home(abort) == 'stopped'
+    assert time.monotonic() - start < 1.0
+
+
+def test_go_home_returns_none_when_homed(env, robot):
+    assert env.unwrapped.go_home(lambda: None) is None
