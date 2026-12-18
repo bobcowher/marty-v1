@@ -613,6 +613,7 @@ function renderRecord() {
   }
   $('rec-start').title = !rec ? 'no recorder connected' : (sess && !sess.task ? 'type a task first' : '');
   $('rec-hint').textContent = !S ? '' : !rec ? 'No recorder connected: is ./station.sh running?'
+    : st.phase === 'review' && sess && sess.episode === 0 ? 'marty restarted: keep or discard the finished demo on the pad'
     : (sess && !sess.task ? 'Type a task, then press Enter' : '');
 }
 // The dataset on this machine, per task. Fetched when the tab opens, the task changes or a
