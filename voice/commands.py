@@ -141,8 +141,9 @@ class Commander:
             if not running:
                 say("I didn't catch that.")
         elif command[0] == 'run':
-            say(command[1])
-            self._ask('/api/vla/run', {'text': command[1], 'source': 'voice'}, say)
+            # Start first, then repeat it: the arm doesn't wait for marty to finish talking
+            if self._ask('/api/vla/run', {'text': command[1], 'source': 'voice'}, say):
+                say(command[1])
         else:
             self.control(command[0], say)
 
