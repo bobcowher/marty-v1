@@ -6,6 +6,7 @@ const ELBOW_STRAIGHT_DEG = 141;  // elbow reading if the arm were straight (0 = 
 const DRAW_SIGN = [1, 1, 1, -1, 1];  // flip a joint that draws mirrored vs. the real arm
 const STALE_S = 2;     // no state for this long = link lost
 const SMOOTH_MS = 80;  // easing time constant
+const CAM_ROLL_SIGN = 1;  // flip if the camera's ARM UP marker turns the wrong way as the spinner rotates
 
 const JOINTS = ['BASE', 'SHOULDER', 'ELBOW', 'TILT', 'ROTATE'];
 const ACTIONS = ['BASE', 'SHO', 'ELB', 'TLT', 'ROT', 'GRP'];
@@ -276,6 +277,7 @@ function renderPad() {
     text.classList.toggle('on', on);
   }
   $('dpad').classList.toggle('on', !!(live && (p.dpad[0] || p.dpad[1])));
+  renderPadWhere(p);
 
   const action = S && S.action;
   ACTIONS.forEach((_, i) => {
@@ -301,13 +303,15 @@ ACTIONS.forEach(name => {
 });
 
 // ---- Header, prompt, gripper ----------------------------------------------------------
+const agoText = s => s < 120 ? `${s.toFixed(0)} s` : `${Math.round(s / 60)} min`;
 function lost() { return !S || performance.now() - lastMsgAt > STALE_S * 1000; }
 
 function renderStatus() {
   const isLost = lost() && !homingGripper;
   document.body.classList.toggle('lost', isLost && booted);
   $('link-lost').hidden = !(isLost && booted);
-  $('link-lost-detail').textContent = S ? `no state for ${((performance.now() - lastMsgAt) / 1000).toFixed(0)}s · is main.py running?` : 'waiting for main.py';
+  $('link-lost-detail').textContent = (S ? `nothing from marty for ${agoText((performance.now() - lastMsgAt) / 1000)}` : 'waiting for marty')
+    + ' · is it on? Everything that doesn\'t need the arm still works.';
   $('link').textContent = isLost ? 'LINK LOST' : 'ONLINE';
   $('link').className = isLost ? '' : 'ok';
 
@@ -368,6 +372,7 @@ function render() {
 // ---- Incoming state ------------------------------------------------------------------
 function onState(s) {
   const first = S === null;
+  if (lost() && tab === 'hud') setTimeout(refreshVolume, 500);  // marty is back: its volume wasn't readable before
   // A calibration that ended with a message (saved, cancelled): show it briefly
   if (s.message && s.message !== prevMessage && s.calibrating === null) {
     const saved = s.message === SAVED;
@@ -423,17 +428,162 @@ $('cancel').onclick = () => command('/api/cancel');
 let tab = 'hud';
 let statsKept;  // the recorder's kept count when the stats were last fetched
 let statsSeq = 0;
-function showTab(name) {
+async function showTab(name) {
+  // The recorder ignores the pad's START on RUN; it refuses RUN mid-demo
+  const mode = name === 'run' ? 'run' : 'record';
+  let reply;
+  try {
+    reply = await (await fetch('/api/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                              body: JSON.stringify({ mode }) })).json();
+  } catch (e) { reply = { ok: false, error: 'station not reachable' }; }
+  if (!reply.ok && name === 'run') { $('stats-msg').textContent = reply.error; return; }
   tab = name;
-  $('tab-hud').classList.toggle('active', name === 'hud');
-  $('tab-record').classList.toggle('active', name === 'record');
+  for (const t of ['hud', 'record', 'run']) $('tab-' + t).classList.toggle('active', name === t);
   if (name === 'record') refreshStats();
   $('arm-panel').hidden = name !== 'hud';
   $('controller-panel').hidden = name !== 'hud';
+  $('speaker-panel').hidden = name !== 'hud';
+  $('policy-panel').hidden = name !== 'hud';
+  if (name === 'hud') refreshVolume();
   $('record-panel').hidden = name !== 'record';
+  $('run-panel').hidden = name !== 'run';
+  if (name === 'run') refreshCheckpoints();
+  if (name !== 'record') pollLab();
 }
 $('tab-hud').onclick = () => showTab('hud');
 $('tab-record').onclick = () => showTab('record');
+$('tab-run').onclick = () => showTab('run');
+showTab('hud');  // a reloaded page puts the recorder back in record mode
+
+// ---- RUN tab --------------------------------------------------------------------------------
+// The policy runs on lab; the station relays these requests to it (/api/vla/*).
+let runStatus = null;
+let runModelPath;  // the loaded checkpoint the dropdown was last built for
+const ADD_NEW = '__add_new__';  // the dropdown's last entry: shows the path field
+async function vla(path, body) {
+  try {
+    const r = await fetch('/api/vla/' + path, body === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch (e) { return { ok: false, error: 'station not reachable' }; }
+}
+const baseName = p => p ? p.split('/').pop() : '';
+function ago(t) {
+  const s = Date.now() / 1000 - t;
+  return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago`
+    : `${Math.round(s / 86400)} d ago`;
+}
+async function refreshCheckpoints() {
+  const body = await vla('checkpoints');
+  const sel = $('run-ckpt');
+  if (!body.ok) { sel.replaceChildren(); return; }
+  const keep = sel.value;
+  const option = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; return o; };
+  const listed = body.checkpoints.map(c =>
+    option(c.path, `${c.name} · ${ago(c.modified)}` + (c.path === body.loaded ? ' · LOADED' : '')));
+  const paths = body.checkpoints.map(c => c.path);
+  // A model loaded by path (outside lab's checkpoint folders) stays pickable
+  if (body.loaded && !paths.includes(body.loaded)) {
+    listed.unshift(option(body.loaded, `${baseName(body.loaded)} · LOADED`));
+    paths.unshift(body.loaded);
+  }
+  sel.replaceChildren(...listed, option(ADD_NEW, '+ ADD NEW…'));
+  sel.value = paths.includes(keep) ? keep : (body.loaded || paths[0] || ADD_NEW);
+  showPathField();
+}
+function showPathField() {
+  const adding = $('run-ckpt').value === ADD_NEW;
+  $('run-path-field').hidden = !adding;
+  if (adding && document.activeElement !== $('run-path')) $('run-path').focus();
+}
+$('run-ckpt').onchange = showPathField;
+// A run that finishes training shows up without a reload; never redraw the list under an open menu
+setInterval(() => { if (tab === 'run' && document.activeElement !== $('run-ckpt')) refreshCheckpoints(); }, 30000);
+async function pollLab() {
+  runStatus = await vla('status');
+  renderRun();
+  renderSteps();
+}
+(async function labLoop() {  // one loop, however often the tabs change
+  if (tab !== 'record') await pollLab();
+  setTimeout(labLoop, 1000);
+})();
+
+// STEPS PER PLAN lives on lab, so every page and marty's voice share it (20 Hz: 8 steps = 0.4 s)
+let stepsSaving = false;
+function renderSteps() {
+  const st = runStatus || {}, chunk = st.ok && st.model && st.model.chunk_size, box = $('steps');
+  const editing = document.activeElement === box || stepsSaving;
+  $('run-steps-now').textContent = chunk ? `${st.execute_steps} of ${chunk} per plan` : '—';
+  if (!editing) {
+    box.disabled = !chunk || st.state === 'loading';
+    if (chunk) box.value = st.execute_steps;   // lab not answering: keep showing the last known
+  }
+  if (chunk) box.max = chunk;
+  $('steps-hint').textContent = chunk ? `of ${chunk} predicted · ${(Number(box.value) / 20).toFixed(2)} s`
+    : (st.error || 'waiting for lab');
+}
+$('steps').oninput = renderSteps;
+$('steps').onkeydown = e => { if (e.key === 'Enter') $('steps').blur(); };
+$('steps').onchange = async () => {
+  stepsSaving = true;
+  const reply = await vla('settings', { execute_steps: Number($('steps').value) });
+  $('steps-msg').textContent = reply.ok ? `Saved: every run now uses ${reply.execute_steps}, from this page or by voice.`
+    : `Not saved: ${reply.error}`;
+  $('steps-msg').className = 'small ' + (reply.ok ? 'saved' : 'bad');
+  stepsSaving = false;
+  pollLab();
+};
+function renderRun() {
+  const st = runStatus || {};
+  const up = !!st.ok;
+  $('run-lab-dot').className = 'dot' + (up ? ' live' : '');
+  $('run-lab').textContent = up ? 'UP' : (st.error || '—').toUpperCase();
+  $('run-marty').textContent = up ? st.marty.toUpperCase() : '—';
+  $('run-state').textContent = up ? st.state.toUpperCase() : '—';
+  $('run-state').className = up ? st.state : '';
+  const m = (up && st.model) || {};
+  $('run-model').textContent = m.loading ? `loading ${baseName(m.loading)}…` : (baseName(m.path) || 'none loaded');
+  $('run-model-msg').textContent = m.error || '';
+  $('run-model-msg').className = m.error ? 'bad' : '';
+  if (up && !m.loading && m.path !== runModelPath) { runModelPath = m.path; refreshCheckpoints(); }
+  const idle = up && st.state === 'idle';
+  $('run-load').disabled = !idle;
+  $('run-go').disabled = !idle || st.marty !== 'up' || !m.path;
+  $('run-stop').disabled = !(up && (st.state === 'running' || st.state === 'homing'));
+  // HOME is the station's own (what Back does), so it works with lab down; not over a run
+  const active = up && (st.state === 'running' || st.state === 'homing');
+  $('run-home').disabled = lost() || active;
+  $('run-home').title = lost() ? 'no link to marty' : active ? 'STOP the run first' : '';
+  $('run-go').title = !up ? 'lab not answering' : st.marty !== 'up' ? "marty hasn't checked in" : !m.path ? 'load a model first' : '';
+  const r = up && st.run;
+  $('run-now').textContent = r ? `#${r.id} “${r.text}”` : '—';
+  const l = up && st.last;
+  $('run-last').textContent = l ? `#${l.id} “${l.text}” → ${l.result} · ${l.steps} steps`
+    + (l.execute_steps ? ` · ${l.execute_steps} per plan` : '') : '—';
+}
+async function runAction(path, body, msg) {
+  $('run-msg').textContent = msg || '';
+  const reply = await vla(path, body);
+  if (!reply.ok) $('run-msg').textContent = reply.error;
+  await pollLab();
+}
+$('run-load').onclick = () => {
+  const path = $('run-ckpt').value === ADD_NEW ? $('run-path').value.trim() : $('run-ckpt').value;
+  if (!path) { $('run-msg').textContent = 'type a path on lab first'; return; }
+  runAction('load', { path }, `loading ${baseName(path)}…`);
+};
+$('run-go').onclick = () => {
+  const text = $('run-text').value.trim();
+  if (!text) { $('run-msg').textContent = 'type a command first'; return; }
+  runAction('run', { text });
+};
+$('run-text').onkeydown = e => { if (e.key === 'Enter' && !$('run-go').disabled) $('run-go').onclick(); };
+$('run-stop').onclick = () => runAction('stop', {});
+$('run-home').onclick = async () => {
+  const reply = await (await fetch('/api/home', { method: 'POST' })).json();
+  $('run-msg').textContent = reply.ok ? 'going home' : reply.error;
+};
 
 const PHASE_BUTTONS = { 'rec-start': ['idle'], 'rec-done': ['recording'], 'rec-keep': ['review'],
                         'rec-discard': ['recording', 'done_hold', 'review'] };
@@ -457,6 +607,7 @@ function renderRecord() {
   const task = $('task');
   task.disabled = !sess || phase !== 'idle';
   if (sess && document.activeElement !== task && task.value !== sess.task) task.value = sess.task;
+  if (sess && sess.task !== statsTask) { statsTask = sess.task; refreshStats(); }
   for (const [id, phases] of Object.entries(PHASE_BUTTONS)) {
     $(id).disabled = busy || !sess || !phases.includes(phase) || (id === 'rec-start' && (!rec || !sess.task));
   }
@@ -468,17 +619,21 @@ function renderRecord() {
 // demo is kept: the files only change then, so nothing polls.
 const fmtMin = s => (s / 60).toFixed(1);
 const fmtSize = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
+let statsTask = null;      // marty's task when the table was last asked for: its row is highlighted
 let statsEditing = false;  // a task name is being edited: a refresh would wipe the input
 async function refreshStats() {
   if (statsEditing) return;    // finishing the edit refreshes
-  const task = $('task').value;  // mirrors the session's task unless being typed
+  // marty's own task, which demos are saved under. Not the box: just after a click it can
+  // still show the old one, and the highlight stayed there (2026-12-16).
+  const task = S && S.session ? S.session.task : '';
   const seq = ++statsSeq;
   let body;
   try { body = await (await fetch('/api/stats?task=' + encodeURIComponent(task))).json(); } catch (e) { return; }
   if (seq !== statsSeq) return;  // a newer request was sent while this one was in flight
   const t = body.total;
   $('stats-total').textContent = `${t.demos} DEMOS · ${t.today} TODAY · ${fmtMin(t.seconds)} MIN · ${fmtSize(t.bytes)}`;
-  const rows = body.tasks.map(k => {
+  const byDemos = [...body.tasks].sort((a, b) => b.demos - a.demos || a.description.localeCompare(b.description));
+  const rows = byDemos.map(k => {  // most demos first
     const tr = document.createElement('tr');
     if (k.task === body.current) tr.className = 'current';
     const cells = [k.description, '', k.demos, k.today, fmtMin(k.seconds), `${k.mean_seconds.toFixed(0)}s`,
@@ -490,10 +645,14 @@ async function refreshStats() {
       if (i === cells.length - 1) td.className = 'last';
       tr.appendChild(td);
     });
-    const edit = htmlEl('button', { class: 'stats-edit', title: 'Rename this task (all its demos)' }, tr.cells[1]);
-    edit.textContent = 'EDIT';
-    edit.onclick = () => editTask(tr.cells[0], k, body.tasks);
-    tr.title = k.task;
+    tr.cells[0].title = 'Click to record this task · double-click to rename it (all its demos)';
+    tr.cells[0].classList.add('renamable');
+    tr.cells[0].onclick = () => { if (!statsEditing) loadTask(k.description); };
+    tr.cells[0].ondblclick = () => { if (!statsEditing) editTask(tr.cells[0], k, body.tasks); };
+    const n = k.phrases ? k.phrases.train + k.phrases.eval : 0;
+    const phr = htmlEl('button', { class: 'stats-edit', title: 'Other ways to say this task (training variety, held-out eval)' }, tr.cells[1]);
+    phr.textContent = n ? `PHRASES ${n}` : 'PHRASES';
+    phr.onclick = () => openPhrases(k);
     return tr;
   });
   $('stats-table').tBodies[0].replaceChildren(...rows);
@@ -552,6 +711,46 @@ async function renameTask(k, text, tasks) {
   $('stats-msg').className = reply.ok ? 'dim' : 'error';
 }
 
+// ---- Phrases: other ways to say a task (dataset/<task>/phrases.json) ----------------------
+let phrasesTask = null;
+const lines = text => text.split('\n').map(l => l.trim()).filter(Boolean);
+async function openPhrases(k) {
+  let reply;
+  try { reply = await (await fetch('/api/phrases/' + encodeURIComponent(k.task))).json(); }
+  catch (e) { reply = { ok: false, error: 'station not responding' }; }
+  if (!reply.ok) { $('stats-msg').textContent = `Phrases: ${reply.error}`; $('stats-msg').className = 'error'; return; }
+  statsEditing = true;  // hold the table still while the editor is open
+  phrasesTask = k;
+  $('phrases-task').textContent = k.description;
+  $('phrases-train').value = reply.train.join('\n');
+  $('phrases-eval').value = reply.eval.join('\n');
+  $('phrases-msg').textContent = '';
+  $('phrases').hidden = false;
+  $('phrases-train').focus();
+}
+function closePhrases() {
+  $('phrases').hidden = true;
+  phrasesTask = null;
+  statsEditing = false;
+  refreshStats();
+}
+$('phrases-cancel').onclick = closePhrases;
+$('phrases-save').onclick = async () => {
+  const k = phrasesTask;
+  if (!k) return;
+  const train = lines($('phrases-train').value), evals = lines($('phrases-eval').value);
+  let reply;
+  try {
+    const r = await fetch('/api/phrases/' + encodeURIComponent(k.task), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ train, eval: evals }) });
+    reply = await r.json();
+  } catch (e) { reply = { ok: false, error: 'station not responding' }; }
+  if (!reply.ok) { $('phrases-msg').textContent = reply.error; return; }  // stay open to fix it
+  closePhrases();
+  $('stats-msg').textContent = `"${k.description}": ${train.length} training, ${evals.length} held-out phrase${evals.length === 1 ? '' : 's'} saved`;
+  $('stats-msg').className = 'dim';
+};
+
 async function sendTask() {
   const task = $('task');
   if (task.disabled || !S || !S.session || task.value.trim() === S.session.task) return;
@@ -562,8 +761,20 @@ async function sendTask() {
     const body = await r.json();
     if (!body.ok) lastError = body.error;
   } catch (e) { lastError = 'dashboard not reachable'; }
-  render();
-  refreshStats();
+  render();  // the table follows when marty's state shows the new task (renderRecord)
+}
+// A past task, clicked in the DATASET panel, becomes the task to record (not mid-demo)
+function loadTask(description) {
+  const task = $('task');
+  if (task.disabled) {
+    $('stats-msg').textContent = !S || !S.session ? 'No recorder connected'
+      : 'Finish or discard the current demo before switching tasks';
+    $('stats-msg').className = 'error';
+    return;
+  }
+  $('stats-msg').textContent = '';
+  task.value = description;
+  sendTask();
 }
 $('task').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('task').blur(); } });
 $('task').addEventListener('blur', sendTask);
@@ -653,9 +864,57 @@ function frame(now) {
   for (let j = 0; j < 5; j++) drawNeedle(j);
   drawSticks(dt);
   drawGripMeter();
+  drawRoll();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// ---- Camera roll ring ----------------------------------------------------------------------
+// The camera rides on the spinner, so the picture turns with it. The ring turns the
+// other way, keeping the chevron on arm-up and the stubs on the arm's horizon.
+const ROLL_R = 80;
+const roll = (() => {
+  const svg = $('cam-roll');
+  const g = el('g', {}, svg);
+  el('circle', { class: 'ring', r: ROLL_R }, g);
+  for (let a = 0; a < 360; a += 30) {
+    if (a % 90 === 0) continue;
+    const p = polar(0, 0, ROLL_R - 3, a), q = polar(0, 0, ROLL_R + 3, a);
+    el('line', { class: 'tick', x1: p[0], y1: p[1], x2: q[0], y2: q[1] }, g);
+  }
+  for (const s of [-1, 1]) el('line', { class: 'horizon', x1: s * (ROLL_R - 14), y1: 0, x2: s * (ROLL_R + 6), y2: 0 }, g);
+  el('path', { class: 'up', d: `M0 ${-ROLL_R - 13} l-5 14 h10 z` }, g);
+  const upText = el('text', { class: 'up-text', x: 0, y: -ROLL_R + 11 }, g);
+  upText.textContent = 'ARM UP';
+  const readout = el('text', { class: 'readout', x: 0, y: 87 }, svg);
+  return { svg, g, readout };
+})();
+// LOCK UP: turn the picture back so arm-up stays on top. Display only: recordings stay raw.
+// It keeps its size and turns in place (Robert: shrinking felt like it pushed away);
+// what swings past the panel edges is clipped.
+let camLocked = localStorage.getItem('camLocked') === '1';
+function setCamLock(on) {
+  camLocked = on;
+  localStorage.setItem('camLocked', on ? '1' : '0');
+  $('cam-lock').classList.toggle('on', on);
+  $('cam-lock').textContent = on ? 'UP LOCKED' : 'LOCK UP';
+}
+$('cam-lock').onclick = () => setCamLock(!camLocked);
+setCamLock(camLocked);
+
+function drawRoll() {
+  const live = S && S.joint_pos[4] !== null;
+  roll.svg.style.visibility = live ? 'visible' : 'hidden';
+  $('cam-lock').disabled = !live;
+  if (!live) { $('camera').style.transform = ''; return; }
+  const zero = S.limits[4] ? S.limits[4].home : 0;
+  const deg = shown[4] - zero;
+  const turn = CAM_ROLL_SIGN * deg;  // arm-up sits at -turn in the raw picture
+  $('camera').style.transform = camLocked ? `rotate(${turn.toFixed(1)}deg)` : '';
+  roll.g.setAttribute('transform', `rotate(${camLocked ? 0 : (-turn).toFixed(1)})`);
+  roll.svg.classList.toggle('level', camLocked || Math.abs(deg) < 5);
+  roll.readout.textContent = `ROLL ${deg >= 0 ? '+' : '−'}${Math.abs(deg).toFixed(0)}°` + (camLocked ? ' · UP LOCKED' : '');
+}
 
 // ---- Camera placeholder ------------------------------------------------------------------
 const noise = $('noise').getContext('2d');
@@ -717,3 +976,131 @@ tick(); setInterval(tick, 1000);
   };
   setTimeout(step, 150);
 })();
+
+
+// ---- This browser's pad -----------------------------------------------------------------
+// Chrome's Gamepad API: the pad on the machine showing this page drives marty, through the
+// station (POST /api/pad, station/browser_pad.py). Sent ~30 times a second while the page is
+// visible; the station stops the arm when updates stop for 0.3 s (tab hidden, laptop shut,
+// Wi-Fi gone). A pad plugged into the station machine wins over any browser.
+const BROWSER_ID = Math.random().toString(36).slice(2, 10);
+const PAD_SEND_MS = 33;
+const TRIGGER_HELD = 0.5;
+// Chrome's 'standard' mapping, by button index
+const STANDARD = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'LS', 'RS'];
+const HOME_BUTTON = 16;
+const canReadPads = typeof navigator.getGamepads === 'function';  // Firefox hides it on plain HTTP
+let myPad = { seen: false, unknown: null, driving: false };
+let padHeld = {};        // buttons held at the last frame, for press edges
+let padPressed = new Set();  // pressed since the last send
+let padLastSend = 0, padInFlight = false, padWasSending = false;
+
+function findPad() {
+  const pads = [...navigator.getGamepads()].filter(Boolean);
+  myPad.seen = pads.length > 0;
+  const gp = pads.find(g => g.mapping === 'standard');
+  myPad.unknown = !gp && pads.length ? pads[0].id : null;
+  return gp || null;
+}
+
+function padMessage(gp) {
+  const buttons = {};
+  STANDARD.forEach((name, i) => {
+    const b = gp.buttons[i];
+    buttons[name] = !!b && (name === 'LT' || name === 'RT' ? b.value > TRIGGER_HELD : b.pressed);
+  });
+  buttons.Home = !!(gp.buttons[HOME_BUTTON] && gp.buttons[HOME_BUTTON].pressed);
+  const on = i => (gp.buttons[i] && gp.buttons[i].pressed) ? 1 : 0;
+  for (const [name, held] of Object.entries(buttons)) if (held && !padHeld[name]) padPressed.add(name);
+  padHeld = buttons;
+  return { browser: BROWSER_ID, name: gp.id, axes: gp.axes.slice(0, 4), buttons,
+           pressed: [...padPressed], dpad: [on(15) - on(14), on(12) - on(13)] };
+}
+
+async function sendPad(msg) {
+  padInFlight = true;
+  padPressed = new Set();
+  try {
+    const r = await fetch('/api/pad', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify(msg) });
+    const reply = await r.json();
+    myPad.driving = !!reply.driving;
+    if (reply.buzz) rumble(reply.buzz);
+  } catch (e) { myPad.driving = false; }
+  padInFlight = false;
+}
+
+function padGone() {  // tell the station now rather than letting it time out
+  if (!padWasSending) return;
+  padWasSending = false;
+  padHeld = {};
+  padPressed = new Set();
+  fetch('/api/pad', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+                      body: JSON.stringify({ browser: BROWSER_ID, connected: false }) }).catch(() => {});
+}
+
+function rumble(pulses) {
+  const gp = findPad();
+  const act = gp && gp.vibrationActuator;
+  if (!act) return;
+  for (let i = 0; i < pulses; i++)
+    setTimeout(() => act.playEffect('dual-rumble', { duration: 250, strongMagnitude: .6, weakMagnitude: .6 })
+      .catch(() => {}), i * 500);
+}
+
+function padFrame() {
+  requestAnimationFrame(padFrame);  // animation frames stop while the page is hidden
+  if (!canReadPads || document.hidden) return;
+  const gp = findPad();
+  if (!gp) { padGone(); return; }
+  const msg = padMessage(gp);
+  const edge = msg.pressed.length > 0;
+  const now = performance.now();
+  if (!padInFlight && (edge || now - padLastSend >= PAD_SEND_MS)) {
+    padLastSend = now;
+    padWasSending = true;
+    sendPad(msg);
+  }
+}
+if (canReadPads) {
+  addEventListener('gamepaddisconnected', () => { if (!findPad()) padGone(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) padGone(); });
+  addEventListener('pagehide', padGone);
+  requestAnimationFrame(padFrame);
+}
+
+function renderPadWhere(p) {
+  const w = $('pad-where');
+  let text = '', wait = false;
+  if (p && p.where === 'browser' && p.browser === BROWSER_ID) text = '· THIS BROWSER';
+  else if (p && p.where === 'browser' && p.connected) text = `· IN USE ON ${p.host}`;
+  else if (!canReadPads) { text = "· THIS BROWSER CAN'T READ PADS HERE: USE CHROME"; wait = true; }
+  else if (myPad.unknown) { text = `· PAD NOT RECOGNISED: ${myPad.unknown}`; wait = true; }
+  else if (!myPad.seen) { text = '· PRESS A BUTTON ON YOUR PAD'; wait = true; }
+  w.textContent = text;
+  w.className = wait ? 'wait' : '';
+}
+
+// ---- SPEAKER: marty's volume (main.py runs amixer on a thread, then beeps at the new level)
+
+function showVolume(reply) {
+  const ok = reply && reply.ok;
+  $('volume').disabled = !ok;
+  if (ok) { $('volume').value = reply.level; $('volume-value').textContent = reply.level + '%'; }
+  $('volume-status').textContent = ok ? '' : (reply && reply.error) || 'marty not reachable';
+  if (!ok) $('volume-value').textContent = '—';
+}
+
+async function refreshVolume() {
+  try { showVolume(await (await fetch('/api/volume')).json()); }
+  catch (e) { showVolume(null); }
+}
+
+$('volume').oninput = () => { $('volume-value').textContent = $('volume').value + '%'; };
+$('volume').onchange = async () => {   // on release, not every step of the drag
+  const level = parseInt($('volume').value, 10);
+  try {
+    showVolume(await (await fetch('/api/volume', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ level }) })).json());
+  } catch (e) { showVolume(null); }
+};

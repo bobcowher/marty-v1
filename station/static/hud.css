@@ -18,7 +18,8 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--cyan); font-size: 13px; }
 body { display: flex; flex-direction: column; padding: 10px; gap: 10px; min-height: 100vh; }
-body.lost > header, body.lost > main { filter: grayscale(1) brightness(.55); transition: filter .4s; }
+/* Link lost: only what shows or moves the arm dims; tabs, RECORD and RUN stay usable */
+body.lost :is(#camera-panel, #gauges, #arm-panel, #controller-panel, #speaker-panel) { filter: grayscale(1) brightness(.6); transition: filter .4s; }
 
 .panel { position: relative; border: 1px solid var(--line); background: var(--panel); padding: 10px; }
 .label { position: absolute; top: 6px; left: 10px; font-size: 10px; letter-spacing: .15em; color: var(--dim); }
@@ -58,6 +59,18 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 #camera-panel { overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0; }
 #noise { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .18; image-rendering: pixelated; }
 #camera { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+/* Roll ring: the camera spins with the gripper; this keeps pointing at arm-up */
+#cam-roll { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; overflow: visible; }
+#cam-roll .ring { fill: none; stroke: var(--cyan); stroke-width: .6; opacity: .25; stroke-dasharray: 2 4; }
+#cam-roll .tick { stroke: var(--cyan); stroke-width: .8; opacity: .45; }
+#cam-roll .horizon { stroke: var(--amber); stroke-width: 1.6; opacity: .85; }
+#cam-roll .up { fill: var(--amber); opacity: .95; }
+#cam-roll .up-text { fill: var(--amber); font-size: 7px; letter-spacing: .15em; text-anchor: middle; }
+#cam-roll .readout { fill: var(--amber); font-size: 8px; letter-spacing: .12em; text-anchor: middle; paint-order: stroke; stroke: #05090d; stroke-width: 2.5px; }
+#cam-roll.level .horizon, #cam-roll.level .up, #cam-roll.level .up-text, #cam-roll.level .readout { fill: var(--cyan); stroke-opacity: 1; }
+#cam-roll.level .horizon { stroke: var(--cyan); opacity: .5; }
+#cam-lock { position: absolute; top: 8px; right: 40px; z-index: 2; font-size: 10px; padding: 2px 8px; background: #05090dcc; }
+#cam-lock.on { background: var(--amber); border-color: var(--amber); color: var(--bg); }
 .no-signal { position: relative; font-size: 20px; letter-spacing: .4em; color: var(--white); text-shadow: var(--glow); animation: flicker 4s infinite; }
 .cam-clock { position: absolute; bottom: 8px; right: 12px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
 #camera-panel .label::before { content: "● "; color: var(--red); animation: blink 1.2s steps(2) infinite; }
@@ -119,7 +132,8 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 .gauge.saved { border-color: var(--green); box-shadow: inset 0 0 22px #5dff9c55; }
 
 /* Controller */
-#controller-panel { display: flex; flex-direction: column; padding-top: 22px; }
+#controller-panel { display: flex; flex-direction: column; padding-top: 34px; }
+#controller-panel > .label { right: 112px; }   /* clear of PAIR PAD */
 #pad { width: 100%; flex: 1; min-height: 0; }
 #pad .body { fill: #0a1820; stroke: var(--line); stroke-width: 1.5; }
 #pad .well { fill: #05090d; stroke: #2d7486; }
@@ -150,13 +164,13 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 /* Overlays */
 #scanlines { pointer-events: none; position: fixed; inset: 0; z-index: 50;
   background: repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px); }
-#link-lost { position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%); z-index: 40; padding: 18px 40px;
-  border: 2px solid var(--red); background: #1a0508ee; color: var(--red); font-size: 30px; letter-spacing: .35em;
-  text-shadow: 0 0 10px var(--red); box-shadow: 0 0 30px #ff4d5e55; text-align: center; animation: flicker 3s infinite; }
-#link-lost small { display: block; font-size: 11px; letter-spacing: .15em; margin-top: 6px; color: #ff9aa4; }
+#link-lost { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 8px 14px;
+  border: 1px solid var(--red); background: #1a0508; color: var(--red); font-size: 16px; letter-spacing: .25em;
+  text-shadow: 0 0 8px var(--red); }
+#link-lost small { font-size: 12px; letter-spacing: .06em; color: #ff9aa4; text-shadow: none; }
 #boot { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: flex; align-items: center; justify-content: center; transition: opacity .5s; }
 #boot.done { opacity: 0; pointer-events: none; }
-#boot pre { margin: 0; color: var(--cyan); text-shadow: var(--glow); font-size: 15px; line-height: 1.7; min-width: 420px; }
+#boot pre { margin: 0; color: var(--cyan); text-shadow: var(--glow); font-size: 15px; line-height: 1.7; min-width: min(420px, 90vw); white-space: pre-wrap; }
 
 @keyframes blink { 50% { opacity: .25; } }
 @keyframes pulse { 50% { opacity: .45; } }
@@ -185,6 +199,22 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 .field input { font: inherit; font-size: 14px; color: var(--white); background: var(--bg); border: 1px solid var(--line); padding: 6px 8px; }
 .field input:focus { outline: none; border-color: var(--cyan); box-shadow: var(--glow); }
 .field input:disabled { color: var(--dim); }
+.field select { font: inherit; font-size: 14px; color: var(--white); background: var(--bg); border: 1px solid var(--line); padding: 6px 8px; }
+#run-panel { flex: 1; display: flex; flex-direction: column; gap: 12px; padding-top: 26px; }
+.run-load { display: flex; align-items: center; gap: 12px; }
+.run-steps { display: flex; align-items: center; gap: 12px; }
+#steps { width: 5em; }
+#policy-panel { padding-top: 26px; }
+#steps-msg { margin-top: 6px; }
+#steps-msg.saved { color: var(--green); }
+#steps-msg.bad { color: var(--amber); }
+.run-load button { padding: 8px 18px; }
+#run-model-msg { color: var(--dim); }
+#run-model-msg.bad, #run-msg { color: var(--amber); }
+#run-msg { min-height: 1.4em; font-size: 15px; letter-spacing: .06em; }
+#run-state.running { color: var(--red); text-shadow: 0 0 6px var(--red); }
+#run-state.homing, #run-state.loading { color: var(--amber); }
+#run-stop:not(:disabled) { border-color: var(--red); color: var(--red); }
 .readout { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; letter-spacing: .1em; }
 .readout dt { color: var(--dim); font-size: 10px; align-self: center; }
 .readout dd { margin: 0; color: var(--white); font-variant-numeric: tabular-nums; }
@@ -208,6 +238,19 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
                             border: 1px solid var(--cyan); padding: 1px 4px; }
 #stats-msg { margin-top: 6px; font-size: 13px; min-height: 1em; }
 #stats-msg.error { color: var(--red); }
+#stats-table td.renamable { cursor: pointer; }
+#stats-table td.renamable:hover { text-decoration: underline dotted var(--dim); text-underline-offset: 3px; }
+#phrases { margin-top: 10px; border: 1px solid var(--line); padding: 10px; }
+.phrases-head { color: var(--dim); font-size: 10px; letter-spacing: .15em; }
+#phrases-task { color: var(--white); font-size: 15px; letter-spacing: normal; margin-left: 8px; }
+.phrases-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.phrases-cols label { display: flex; flex-direction: column; gap: 4px; color: var(--dim); font-size: 10px; letter-spacing: .1em; }
+.phrases-cols label .dim { letter-spacing: normal; }
+.phrases-cols textarea { font: inherit; font-size: 14px; letter-spacing: normal; color: var(--white); background: var(--bg);
+  border: 1px solid var(--line); padding: 6px; resize: vertical; }
+.phrases-cols textarea:focus { outline: none; border-color: var(--cyan); }
+.phrases-actions { margin-top: 8px; display: flex; gap: 8px; align-items: center; }
+#phrases-msg { font-size: 13px; color: var(--red); }
 .pad-help { border-top: 1px solid var(--line); padding-top: 12px; }
 .label-inline { font-size: 12px; letter-spacing: .15em; color: var(--dim); margin-bottom: 8px; }
 .pad-help dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0; font-size: 20px; }
@@ -216,6 +259,8 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 .mode b.recording { color: var(--red); text-shadow: 0 0 6px var(--red); }
 
 /* Bluetooth pairing (controller panel) */
+#pad-where { margin-left: 6px; color: var(--cyan); }
+#pad-where.wait { color: var(--amber); }
 #bt-toggle { position: absolute; top: 4px; right: 8px; font-size: 10px; padding: 2px 8px; }
 #bt { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 #bt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
@@ -223,3 +268,53 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 #bt-list .name { flex: 1; color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #bt-list .mac { color: var(--dim); font-size: 10px; }
 #bt-list button { font-size: 10px; padding: 2px 6px; }
+
+.speaker-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+#volume { flex: 1; accent-color: var(--cyan); }
+#volume-value { min-width: 3.5em; text-align: right; color: var(--white); }
+
+/* One column: the page scrolls, panels keep their own height, and the open tab's panel
+   comes right after the camera. Last in the file so it wins over the rules above. */
+@media (max-width: 1100px) {
+  html, body { height: auto; }
+  main { display: flex; flex-direction: column; }
+  .col { display: contents; }
+  main > .col > * { flex: none; }
+  #camera-panel { order: 1; flex: none; aspect-ratio: 16 / 9; min-height: 0; }
+  #prompt { order: 2; }
+  #record-panel, #run-panel { order: 3; }
+  #gauges { order: 4; }
+  #arm-panel { order: 5; height: 340px; }
+  #policy-panel, #speaker-panel { order: 6; }
+  #controller-panel { order: 7; }
+  #pad { flex: none; aspect-ratio: 300 / 160; }
+}
+
+/* Phones */
+@media (max-width: 640px) {
+  body { padding: 6px; gap: 6px; }
+  main { gap: 6px; }
+  header { flex-wrap: wrap; gap: 8px 14px; padding: 8px 10px; letter-spacing: .06em; }
+  .tabs { order: 5; width: 100%; gap: 6px; }
+  .tab { flex: 1 1 auto; padding: 10px 4px; font-size: 13px; letter-spacing: .06em; }
+  .rate { min-width: 0; }
+  .padstat { font-size: 11px; }
+  button { min-height: 40px; }
+  #cam-lock, #bt-toggle, #stats-table .stats-edit { min-height: 30px; }
+  .field input, .field select, .phrases-cols textarea, #stats-table .stats-input { font-size: 16px; min-width: 0; }  /* under 16px iPhones zoom in */
+  .field input:not([type=number]), .field select { width: 100%; }
+  #volume { height: 32px; }
+  #gauges { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .gauge { padding: 22px 4px 8px; }
+  .gauge svg { height: 70px; }
+  .gauge button { padding: 4px; letter-spacing: 0; }
+  #arm-panel { height: 280px; }
+  #controller-panel { padding-top: 44px; }
+  #prompt { flex-wrap: wrap; }
+  #prompt-text { font-size: 15px; }
+  .readout dd { overflow-wrap: anywhere; min-width: 0; }
+  .phrases-cols { grid-template-columns: 1fr; }
+  .pad-help dl { font-size: 15px; }
+  /* Dataset table: task, phrases, demos, today, last */
+  #stats-table :is(th, td):is(:nth-child(5), :nth-child(6), :nth-child(7), :nth-child(8), :nth-child(9)) { display: none; }
+}
