@@ -485,3 +485,36 @@ def test_a_dropped_demo_still_shown_as_recording_does_not_begin_again(rig):
     env.session['phase'] = 'recording'
     rec.tick()
     assert rec.mode == 'idle'
+
+
+def marty_reboots(env):
+    env.session.update(phase='idle', episode=0, event_seq=0, last_event=None)
+
+
+@pytest.mark.parametrize('button, saved', [('B', 1), ('X', 0)])
+def test_a_demo_in_review_survives_a_marty_restart(rig, button, saved):
+    """main.py comes back idle with no memory of the demo; that read as a discard."""
+    env, pad, rec, tmp = rig
+    finish(env, pad, rec)
+    marty_reboots(env)
+    for _ in range(5):
+        rec.tick()
+    assert rec.mode == 'review' and rec.shard is not None
+    press(pad, rec, button)
+    assert rec.mode == 'idle'
+    assert len(glob.glob(f"{tmp}/**/*.npz", recursive=True)) == saved
+    start_demo(env, pad, rec)   # and the next demo records
+
+
+def test_no_new_demo_starts_over_one_still_waiting_after_a_restart(rig):
+    env, pad, rec, tmp = rig
+    finish(env, pad, rec)
+    marty_reboots(env)
+    rec.tick()
+    env._apply('start')         # the page's START; its episode is 1, the waiting demo's too
+    rec.tick()
+    assert env.session['phase'] == 'idle' and env.sessions()[-1] == 'discard'
+    rec.tick()
+    assert rec.mode == 'review'
+    press(pad, rec, 'B')
+    assert len(glob.glob(f"{tmp}/**/*.npz", recursive=True)) == 1

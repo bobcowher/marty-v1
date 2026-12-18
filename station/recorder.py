@@ -59,6 +59,7 @@ class DemoRecorder:
         self.kept = 0
         self.link_drops = 0
         self.done_left = 0
+        self.forgotten = False    # main.py restarted during review: only our pad keeps or discards
         self.ticks = 0
         self._dpad_held = False
         self._driving = False     # the idle pad's last action moved the arm
@@ -101,7 +102,16 @@ class DemoRecorder:
         phase = session.get('phase')
 
         if self.mode == 'review':
-            if phase == 'idle':
+            if session.get('episode', self.last_episode) < self.last_episode:
+                self.forgotten = True  # main.py restarted: its idle isn't a discard
+            if self.forgotten:
+                if phase != 'idle':
+                    self.env.send_session('discard')  # no new demo until this one is answered
+                if self.pad.pressed('B'):
+                    self._finish(keep=True)
+                elif self.pad.pressed('X'):
+                    self._finish(keep=False)
+            elif phase == 'idle':
                 self._finish(keep=session.get('last_event') == 'keep')
             elif self.pad.pressed('B'):
                 self.env.send_session('keep')
@@ -150,6 +160,7 @@ class DemoRecorder:
                                   marty_commit=state.get('commit', ''), data_commit=self.data_commit,
                                   root=self.root)
         self.link_drops = 0
+        self.forgotten = False
         self._driving = False  # the demo's own steps take over sending
         self.mode = 'recording'
         print("Recording. Start again when done, Back to throw it away, d-pad for a fumble.")
