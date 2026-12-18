@@ -10,8 +10,12 @@ Client pad:
     Back    go home; during a demo, discard it
     D-pad   start or end a fumble (its steps stay out of the action loss)
 
-Between demos (idle) the pad drives the arm without recording: the station is the
-controller, with main.py's robot pad still overriding it. Nothing is sent while a
+In run mode (the page's RUN tab) Start is ignored, so no demo starts while a policy may be
+driving; the pad still drives and Back still homes.
+
+Between demos (idle) the pad drives the arm without recording, with main.py's robot pad
+still overriding it. A pad at rest sends nothing (one stop when it lets go), so an idle
+station leaves the arm free for another client such as a policy. Nothing is sent while a
 finished demo waits for review; the arm stays where the demo ended.
 
 Every control step is recorded, idle ones included (flagged by the shard); the
@@ -24,7 +28,7 @@ import subprocess
 import numpy as np
 
 from marty_gym.teleop import action_from
-from marty_v1_data.dataset import DatasetShard
+from marty_v1_data import DatasetShard
 
 HELLO_EVERY = 10  # ticks between status hellos while stepping (the actions keep us alive anyway)
 
@@ -57,6 +61,23 @@ class DemoRecorder:
         self.done_left = 0
         self.ticks = 0
         self._dpad_held = False
+        self._driving = False     # the idle pad's last action moved the arm
+        self.run_mode = False     # the page is on its RUN tab: the pad can't start demos
+        self._home_wanted = False  # the page's HOME, sent on the next tick
+
+    def set_mode(self, mode):
+        """'record' or 'run' (the page's tab). Run is refused while a demo is in progress."""
+        if mode not in ('record', 'run'):
+            raise ValueError(f"mode is 'record' or 'run', not {mode!r}")
+        if mode == 'run' and self.mode != 'idle':
+            raise RuntimeError("a demo is in progress: keep or discard it first")
+        self.run_mode = mode == 'run'
+
+    def request_home(self):
+        """The page's HOME (what Back does). Refused while a demo is in progress."""
+        if self.mode != 'idle':
+            raise RuntimeError("a demo is in progress: keep or discard it first")
+        self._home_wanted = True
 
     def status(self):
         return {'phase': self.mode, 'episode': self.last_episode,
@@ -88,13 +109,26 @@ class DemoRecorder:
                 self.env.send_session('discard')
             return
 
-        self.env.act(self._pad_action(pad_state))  # between demos the pad just drives
+        self._drive(self._pad_action(pad_state))  # between demos the pad just drives
+        if session.get('episode', self.last_episode) < self.last_episode:
+            self.last_episode = 0  # main.py restarted and counts from 0 again
         if phase == 'recording' and session.get('episode', 0) > self.last_episode:
             self._begin(session)
-        elif self.pad.pressed('Start') and phase == 'idle':
+        elif self.pad.pressed('Start') and phase == 'idle' and not self.run_mode:
             self.env.send_session('start')
-        elif self.pad.pressed('Back'):
+        elif self.pad.pressed('Back') or self._home_wanted:
+            self._home_wanted = False
             self.env.request_home()
+
+    def _drive(self, action):
+        """Send the pad's action while it moves, one stop when it stops, then nothing.
+
+        main.py gives the arm to whichever client sent an action in the last second, so an
+        idle station sending zeros would hold it forever and lock out a policy (design v2).
+        """
+        if action.any() or self._driving:  # a zero right after moving stops it now
+            self.env.act(action)
+        self._driving = bool(action.any())
 
     def _pad_action(self, pad_state):
         """The pad's action; zeros when it isn't ready (sticks not centered yet, or unplugged)."""
@@ -116,6 +150,7 @@ class DemoRecorder:
                                   marty_commit=state.get('commit', ''), data_commit=self.data_commit,
                                   root=self.root)
         self.link_drops = 0
+        self._driving = False  # the demo's own steps take over sending
         self.mode = 'recording'
         print("Recording. Start again when done, Back to throw it away, d-pad for a fumble.")
 
@@ -167,6 +202,9 @@ class DemoRecorder:
             elif self.done_left <= 0:
                 self.env.send_session('held')  # no homing here: the arm stays where the demo ended
                 self.mode = 'review'
+                # Only a press made during review keeps or discards: the pad latches presses
+                # until asked, and one from the demo or done hold ended review on the spot.
+                self.pad.clear_presses()
                 print("Right face button to keep, left to discard (8BitDo: A / Y; Xbox: B / X), "
                       "or KEEP / DISCARD on the dashboard.")
 

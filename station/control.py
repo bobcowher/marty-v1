@@ -38,8 +38,13 @@ class SnapshotPad:
         threading.Thread(target=self._pad.buzz, args=args, kwargs=kwargs, daemon=True).start()
 
     def info(self):
-        """pad_info() of the last read, or None before the first."""
-        return None if self._last is None else pad_info(self._last, getattr(self._pad, 'name', None))
+        """pad_info() of the last read, or None before the first; plus where the pad is
+        (BrowserPad.where) when the pad can say."""
+        if self._last is None:
+            return None
+        info = pad_info(self._last, getattr(self._pad, 'name', None))
+        where = getattr(self._pad, 'where', None)
+        return {**info, **where()} if where else info
 
     def __getattr__(self, name):
         return getattr(self._pad, name)

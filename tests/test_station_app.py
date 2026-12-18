@@ -324,3 +324,145 @@ def test_rename_task_refusals_come_back_as_errors(error, status):
 def test_rename_task_needs_both_fields():
     _, client = app_with(rename=lambda t, d: pytest.fail("called"))
     assert client.post('/api/rename_task', json={'task': 'x'}).status_code == 400
+
+
+def test_phrases_are_read_and_written_per_task():
+    stored = {}
+
+    def get_phrases(task):
+        return stored.get(task, {'train': [], 'eval': []})
+
+    def set_phrases(task, train, eval_):
+        stored[task] = {'train': train, 'eval': eval_}
+    _, client = app_with(get_phrases=get_phrases, set_phrases=set_phrases)
+    r = client.post('/api/phrases/pick_up_the_cup', json={'train': ["Grab the cup"], 'eval': ["Lift the cup"]})
+    assert r.status_code == 200 and r.get_json()['ok']
+    assert client.get('/api/phrases/pick_up_the_cup').get_json() == {
+        'ok': True, 'task': 'pick_up_the_cup', 'train': ["Grab the cup"], 'eval': ["Lift the cup"]}
+
+
+def test_phrase_refusals_come_back_as_400():
+    def refuse(*a):
+        raise ValueError("in both TRAIN and EVAL: Grab it")
+    _, client = app_with(get_phrases=refuse, set_phrases=refuse)
+    r = client.post('/api/phrases/cup', json={'train': ["Grab it"], 'eval': ["Grab it"]})
+    assert r.status_code == 400 and 'Grab it' in r.get_json()['error']
+    assert client.get('/api/phrases/cup').status_code == 400
+
+
+def test_phrases_need_two_lists_of_text():
+    _, client = app_with(get_phrases=lambda t: {}, set_phrases=lambda *a: None)
+    assert client.post('/api/phrases/cup', json={'train': "Grab it"}).status_code == 400
+    assert client.post('/api/phrases/cup', json={'train': [1], 'eval': []}).status_code == 400
+
+
+# ---- RUN tab: relayed to the VLA server on lab (2026-12-13) ---------------------------------
+
+def vla_app(reply=None, set_mode=None):
+    sent = []
+
+    def vla(msg):
+        sent.append(msg)
+        return reply or {'ok': True}
+    _, client = app_with(vla=vla, set_mode=set_mode)
+    return client, sent
+
+
+def test_vla_requests_are_relayed_to_lab():
+    client, sent = vla_app()
+    assert client.get('/api/vla/status').get_json() == {'ok': True}
+    client.get('/api/vla/checkpoints')
+    client.post('/api/vla/load', json={'path': '/c/a.pth'})
+    client.post('/api/vla/run', json={'text': ' pick up the cube '})
+    client.post('/api/vla/stop')
+    assert sent == [{'kind': 'status'}, {'kind': 'checkpoints'}, {'kind': 'load', 'path': '/c/a.pth'},
+                    {'kind': 'run', 'text': ' pick up the cube ', 'source': 'station'}, {'kind': 'stop'}]
+
+
+def test_lab_errors_come_back_to_the_page():
+    client, _ = vla_app(reply={'ok': False, 'error': 'lab not answering'})
+    r = client.get('/api/vla/status')
+    assert r.status_code == 200 and r.get_json()['error'] == 'lab not answering'
+
+
+def test_unknown_vla_request_is_404():
+    client, _ = vla_app()
+    assert client.post('/api/vla/checkin', json={'host': 'x'}).status_code == 404
+
+
+def test_no_lab_configured():
+    _, client = app_with()
+    assert client.get('/api/vla/status').get_json() == {'ok': False, 'error': 'no lab configured'}
+
+
+def test_mode_switch_reaches_the_recorder_and_refusals_come_back():
+    modes = []
+
+    def set_mode(mode):
+        if mode == 'run' and modes and modes[-1] == 'busy':
+            raise RuntimeError('a demo is in progress: keep or discard it first')
+        modes.append(mode)
+    client, _ = vla_app(set_mode=set_mode)
+    assert client.post('/api/mode', json={'mode': 'run'}).get_json() == {'ok': True}
+    assert client.post('/api/mode', json={'mode': 'bogus'}).status_code == 400
+    modes.append('busy')
+    r = client.post('/api/mode', json={'mode': 'run'})
+    assert r.status_code == 409 and 'demo is in progress' in r.get_json()['error']
+
+
+def test_home_asks_the_recorder():
+    calls = []
+    _, client = app_with(home=lambda: calls.append('home'))
+    r = client.post('/api/home')
+    assert r.status_code == 200 and r.get_json() == {'ok': True} and calls == ['home']
+
+
+def test_home_mid_demo_is_refused():
+    def home():
+        raise RuntimeError("a demo is in progress: keep or discard it first")
+    _, client = app_with(home=home)
+    r = client.post('/api/home')
+    assert r.status_code == 409 and 'demo' in r.get_json()['error']
+
+
+def test_pad_posts_reach_the_station_pad():
+    seen = []
+
+    def pad_update(msg, host):
+        seen.append((msg, host))
+        return {'ok': True, 'driving': True, 'buzz': 1}
+    _, client = app_with(pad_update=pad_update)
+    r = client.post('/api/pad', json={'browser': 'a', 'axes': [0, 0, 0, 0]})
+    assert r.status_code == 200 and r.get_json() == {'ok': True, 'driving': True, 'buzz': 1}
+    assert seen == [({'browser': 'a', 'axes': [0, 0, 0, 0]}, '127.0.0.1')]
+
+
+def test_pad_post_without_a_browser_pad_is_404():
+    _, client = app_with()
+    assert client.post('/api/pad', json={'browser': 'a'}).status_code == 404
+
+
+def test_steps_per_plan_is_a_setting_on_lab():
+    client, sent = vla_app(reply={'ok': True, 'execute_steps': 16})
+    assert client.post('/api/vla/settings', json={'execute_steps': 16}).get_json()['execute_steps'] == 16
+    client.post('/api/vla/run', json={'text': 'pick up the cube'})
+    assert sent == [{'kind': 'settings', 'execute_steps': 16},   # lab checks it against the model
+                    {'kind': 'run', 'text': 'pick up the cube', 'source': 'station'}]
+
+
+def test_volume_reads_and_sets_marty_speaker():
+    level = {'n': 40}
+
+    def reply(cmd):
+        if cmd.get('cmd') == 'volume' and 'level' in cmd:
+            level['n'] = cmd['level']
+        return {'ok': True, 'level': level['n']}
+    marty, client = app_with(FakeMarty(reply))
+    assert client.get('/api/volume').get_json() == {'ok': True, 'level': 40}
+    assert client.post('/api/volume', json={'level': 65}).get_json() == {'ok': True, 'level': 65}
+    assert {'cmd': 'volume', 'level': 65} in marty.received
+
+
+def test_volume_says_when_marty_is_not_answering():
+    _, client = app_with(FakeMarty(lambda cmd: {'ok': False, 'error': 'main.py not responding'}))
+    assert client.get('/api/volume').status_code == 504

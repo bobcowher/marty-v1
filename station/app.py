@@ -26,12 +26,20 @@ NOT_RESPONDING = 'main.py not responding'
 
 def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0,
                stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []},
-               rename=None):
+               rename=None, get_phrases=None, set_phrases=None, vla=None, set_mode=None, home=None,
+               pad_update=None):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
-    stats(): the dataset summary (marty_v1_data.stats.summarize of the recording root).
-    rename(task, description): relabel a task folder's demos (marty_v1_data.rename.rename_task);
+    stats(): the dataset summary (marty_v1_data.Dataset.summary of the recording root).
+    rename(task, description): relabel a task folder's demos (Dataset.rename_task);
     raises ValueError for bad input, FileExistsError / RuntimeError when it can't now.
-    video_min_gap_s caps /video (0 = every frame; worth 0.1 when the station runs on marty)."""
+    get_phrases(task) -> {'train', 'eval'} and set_phrases(task, train, eval): a task's phrases
+    (Dataset.phrases, whose train list starts with the stored description; Dataset.set_phrases);
+    both raise ValueError for a bad task or phrase list.
+    video_min_gap_s caps /video (0 = every frame; worth 0.1 when the station runs on marty).
+    vla(msg): one request to the VLA server on lab, its reply (vla_server.cli.request).
+    set_mode('record' | 'run'): the recorder's mode; raises RuntimeError mid-demo.
+    home(): send the arm home, as the pad's Back does; raises RuntimeError mid-demo.
+    pad_update(msg, host): one update from the page's pad (station.browser_pad.BrowserPad.update)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
 
@@ -64,9 +72,9 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     @app.get('/api/stats')
     def get_stats():
         """The dataset summary, plus 'current': the folder the typed task records into."""
-        from marty_v1_data.dataset import task_slug
+        from marty_v1_data import Dataset
         task = request.args.get('task', '').strip()
-        return jsonify({**stats(), 'current': task_slug(task) if task else None})
+        return jsonify({**stats(), 'current': Dataset.task_slug(task) if task else None})
 
     @app.post('/api/rename_task')
     def rename_task():
@@ -81,6 +89,29 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         except (FileExistsError, RuntimeError) as e:
             return jsonify({'ok': False, 'error': str(e)}), 409
         return jsonify({'ok': True, **result})
+
+    @app.get('/api/phrases/<task>')
+    def phrases_get(task):
+        if get_phrases is None:
+            return jsonify({'ok': False, 'error': 'phrases are not available'}), 400
+        try:
+            phrases = get_phrases(task)
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        return jsonify({'ok': True, 'task': task, 'train': phrases['train'], 'eval': phrases['eval']})
+
+    @app.post('/api/phrases/<task>')
+    def phrases_set(task):
+        body = request.get_json(silent=True) or {}
+        train, eval_ = body.get('train'), body.get('eval')
+        lists = all(isinstance(x, list) and all(isinstance(p, str) for p in x) for x in (train, eval_))
+        if set_phrases is None or not lists:
+            return jsonify({'ok': False, 'error': 'train and eval must be lists of phrases'}), 400
+        try:
+            set_phrases(task, train, eval_)
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        return jsonify({'ok': True})
 
     @app.get('/api/stream')
     def stream():
@@ -104,6 +135,14 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     def calibrate(joint):
         return send({'cmd': 'calibrate', 'joint': joint})
 
+    @app.get('/api/volume')
+    def volume():
+        return send({'cmd': 'volume'})
+
+    @app.post('/api/volume')
+    def set_volume():
+        return send({'cmd': 'volume', 'level': (request.get_json(silent=True) or {}).get('level')})
+
     @app.post('/api/home_gripper')
     def home_gripper():
         return send({'cmd': 'home_gripper'}, timeout_s=home_timeout_s)
@@ -118,6 +157,56 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         if command not in PAGE_SESSION_COMMANDS:
             abort(404)
         return send({'cmd': 'session', 'command': command})
+
+    # The RUN tab: the browser can't speak ZMQ, so its requests to lab pass through here
+    def ask_lab(msg):
+        return jsonify(vla(msg) if vla else {'ok': False, 'error': 'no lab configured'})
+
+    @app.get('/api/vla/<kind>')
+    def vla_get(kind):
+        if kind not in ('status', 'checkpoints'):
+            abort(404)
+        return ask_lab({'kind': kind})
+
+    @app.post('/api/vla/<kind>')
+    def vla_post(kind):
+        body = request.get_json(silent=True) or {}
+        if kind == 'load':
+            return ask_lab({'kind': 'load', 'path': str(body.get('path', ''))})
+        if kind == 'run':
+            return ask_lab({'kind': 'run', 'text': str(body.get('text', '')), 'source': 'station'})
+        if kind == 'settings':  # lab keeps it and checks it against the loaded model
+            return ask_lab({'kind': 'settings', 'execute_steps': body.get('execute_steps')})
+        if kind == 'stop':
+            return ask_lab({'kind': 'stop'})
+        abort(404)
+
+    @app.post('/api/pad')
+    def pad():
+        if pad_update is None:
+            return jsonify({'ok': False, 'error': 'no browser pad'}), 404
+        return jsonify(pad_update(request.get_json(silent=True) or {}, request.remote_addr))
+
+    @app.post('/api/home')
+    def go_home():
+        try:
+            if home:
+                home()
+        except RuntimeError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 409
+        return jsonify({'ok': True})
+
+    @app.post('/api/mode')
+    def mode():
+        wanted = (request.get_json(silent=True) or {}).get('mode')
+        if wanted not in ('record', 'run'):
+            return jsonify({'ok': False, 'error': 'mode is record or run'}), 400
+        try:
+            if set_mode:
+                set_mode(wanted)
+        except RuntimeError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 409
+        return jsonify({'ok': True})
 
     @app.post('/api/cancel')
     def cancel():
