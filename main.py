@@ -1,4 +1,9 @@
+import os
 import time
+
+# pygame opens the default audio output on init; that's marty's speaker (MAX98357A), which
+# the voice service plays on. The pad needs no sound.
+os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
 
 from pygame_controllers import Pad
 
@@ -10,6 +15,7 @@ from core.controller import action_from, on_disconnect, presses
 from core.dashboard_link import DashboardLink, handle, state as dashboard_state
 from core.robot import Arm
 from core.session import Session, start_error
+from core.speaker import Speaker
 from voice.link import VoicePublisher
 
 robot = Arm()
@@ -28,6 +34,7 @@ command_interval = 1.0 / COMMAND_RATE_HZ
 calibration = Calibration(robot, say=VoicePublisher().say)
 dashboard = DashboardLink()
 bt = BtWorker(Bluetooth())  # bluetoothctl on worker threads; the loop only reads snapshots
+speaker = Speaker()  # volume; amixer on a thread
 STATE_EVERY = 1  # publish state every loop (50 Hz): clients step at 20 Hz and want it fresh
 
 # Clients (envs, recorders) on PULL 5560, and the demo-recording session
@@ -92,7 +99,7 @@ while True:
             home_requester = msg['client']
             print(f"HOME: going home for {home_requester}")
 
-    if dashboard.poll(lambda cmd: handle(cmd, calibration, session, start_check, bt=bt)):
+    if dashboard.poll(lambda cmd: handle(cmd, calibration, session, start_check, bt=bt, speaker=speaker)):
         # Gripper homing blocked for seconds; presses made while waiting are
         # stale (a stale Start would lock a zero)
         pad.clear_presses()
