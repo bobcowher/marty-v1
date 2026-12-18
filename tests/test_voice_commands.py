@@ -116,6 +116,17 @@ def test_a_task_is_repeated_and_run():
     assert lab.posts == [('/api/vla/run', {'text': 'Grab the green tape', 'source': 'voice'})]
 
 
+def test_the_run_starts_before_marty_speaks():
+    log = []
+
+    def lab(path, body=None):
+        log.append(path)
+        return {'ok': True, 'state': 'idle'}
+    Commander(lambda audio: 'Grab the tape', lambda audio: [], lab).listen(
+        FakeMic([pcm(0.2), pcm(0.2, False)]), log.append)
+    assert log == ['/api/vla/status', '/api/vla/run', 'Grab the tape']
+
+
 def test_stop_stops_before_speaking_and_home_stops_first():
     lab = Lab('running')
     assert command(lab, words=['stop'])[0] == ['Stopping.'] and lab.posts == [('/api/vla/stop', {})]
@@ -137,7 +148,7 @@ def test_marty_stays_quiet_during_a_run_unless_told_to_stop():
 def test_marty_says_when_it_didnt_catch_it_or_lab_refused():
     assert command(Lab(), '')[0] == ["I didn't catch that."]
     lab = Lab(replies={'/api/vla/run': {'ok': False, 'error': 'no model loaded'}})
-    assert command(lab, 'Grab the tape')[0] == ['Grab the tape', "I can't: no model loaded."]
+    assert command(lab, 'Grab the tape')[0] == ["I can't: no model loaded."]
 
 
 # ---- chime -------------------------------------------------------------------------------------
