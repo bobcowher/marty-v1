@@ -1,0 +1,12 @@
+[Unit]
+Description=Marty camera (camera/service.py): frames on ZMQ 5559
+
+[Service]
+WorkingDirectory=/home/bot/marty-v1
+ExecStart=/home/bot/miniconda3/envs/marty-v1/bin/python -m camera.service
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -75,7 +75,8 @@ Motor motor_e1;
 Servo gripper;
 int gripper_position = 90;
 
-// Raw encoder angle 0-4095, -1 = no sensor, no magnet, or read error
+// Raw encoder angle 0-4095, or why there is none:
+// -1 no sensor answering, -2 no magnet, -3 read failed, -4 mux not answering
 bool encoder_found[NUM_ENCODERS];
 int encoder_raw[NUM_ENCODERS];
 int next_encoder = 0;
@@ -92,14 +93,14 @@ bool selectMuxChannel(uint8_t ch) {
 }
 
 int readEncoder(uint8_t ch) {
-  if (!selectMuxChannel(ch)) return -1;
+  if (!selectMuxChannel(ch)) return -4;
   Wire.beginTransmission(AS5600_ADDR);
   Wire.write(REG_STATUS);
   if (Wire.endTransmission(false) != 0) return -1;
-  if (Wire.requestFrom((uint8_t)AS5600_ADDR, (uint8_t)3) != 3) return -1;
+  if (Wire.requestFrom((uint8_t)AS5600_ADDR, (uint8_t)3) != 3) return -3;
   uint8_t status = Wire.read();
   int raw = ((Wire.read() << 8) | Wire.read()) & 0x0FFF;
-  if (!(status & 0x20)) return -1;  // MD: no magnet detected
+  if (!(status & 0x20)) return -2;  // MD: no magnet detected
   return raw;
 }
 
@@ -268,10 +269,16 @@ void setVelocity(Motor &m, int speed) {
 }
 
 void updateMotor(Motor &m) {
-  if (m.step_period == 0) return;  // stopped
-
   unsigned long now = micros();
-  if (now >= m.next_step_time) {
+  if (m.step_period == 0) {  // stopped
+    // Keep the schedule current: after 35.8 min idle a stale next_step_time makes
+    // (long)(now - next_step_time) negative, and the motor ignored commands for up to
+    // another 35.8 min (2026-12-07)
+    m.next_step_time = now;
+    return;
+  }
+
+  if ((long)(now - m.next_step_time) >= 0) {  // wrap-safe: micros() wraps every 71.6 min
     // Toggle step pin
     m.step_pin_high = !m.step_pin_high;
     digitalWrite(m.step_pin, m.step_pin_high ? HIGH : LOW);
@@ -372,9 +379,9 @@ void loop() {
 
   // Read one encoder per slot so a single loop never blocks stepping for long
   if (now - last_encoder_time >= ENCODER_READ_MS) {
-    if (encoder_found[next_encoder]) {
-      encoder_raw[next_encoder] = readEncoder(next_encoder);
-    }
+    // Every channel, every pass: a missing sensor NACKs at once, and one plugged in
+    // after boot shows up without a reset
+    encoder_raw[next_encoder] = readEncoder(next_encoder);
     next_encoder = (next_encoder + 1) % NUM_ENCODERS;
     last_encoder_time = now;
   }

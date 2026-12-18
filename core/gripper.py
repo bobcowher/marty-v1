@@ -124,24 +124,33 @@ class Gripper:
         self._write(REG_TORQUE_ENABLE, 1, 1)
 
     @classmethod
-    def connect(cls, exclude):
-        """A Gripper on the first CH340 that isn't `exclude`, or None."""
+    def connect(cls, exclude, quiet=False):
+        """A Gripper on the first CH340 that isn't `exclude`, or None.
+        quiet: say nothing when there's none (the once-a-second hot-plug scan)."""
+        say = (lambda msg: None) if quiet else print
         port = find_gripper_port(exclude)
         if port is None:
-            print("Gripper not found: no CH340 servo board - running without it")
+            say("Gripper not found: no CH340 servo board - running without it")
             return None
         try:
             ser = serial.Serial(port, BAUD, timeout=0.02)
             if not cls._xfer(ser, PING):
-                print(f"Gripper not found: no servo answered on {port} - running without it")
+                say(f"Gripper not found: no servo answered on {port} - running without it")
                 ser.close()
                 return None
             gripper = cls(ser)
         except Exception as e:
-            print(f"Gripper not found: {e} - running without it")
+            say(f"Gripper not found: {e} - running without it")
             return None
         print(f"Gripper on {port} at {gripper._position}")
         return gripper
+
+    def close(self):
+        """Let go of the serial port (the board was unplugged; it may come back on a new one)."""
+        try:
+            self.ser.close()
+        except Exception:
+            pass
 
     def step(self, direction):
         """Move the goal one step toward closed (+1) or open (-1); 0 holds."""

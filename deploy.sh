@@ -1,5 +1,8 @@
 #!/bin/bash
-# Push the current branch and pull it on marty, then (re)install and restart the service.
+# Push the current branch and pull it on marty, then (re)install and restart the
+# services (marty: main.py; marty-camera: camera frames on ZMQ 5559; marty-checkin:
+# tells lab's VLA server marty is up, every 2 s; never moves the arm). The web page
+# is the station (./station.sh), run on the machine collecting demos, not on marty.
 #
 #   ./deploy.sh                      code only
 #   ./deploy.sh firmware             also flash the main firmware, then restart the service
@@ -22,7 +25,7 @@ for arg in "$@"; do
     esac
 done
 
-if [ -n "$(git status --porcelain -- '*.py' '*.ino' marty.service build.sh)" ]; then
+if [ -n "$(git status --porcelain -- '*.py' '*.ino' '*.html' '*.js' '*.css' '*.service' build.sh)" ]; then
     echo "WARNING: uncommitted Python/firmware/service changes won't be deployed."
 fi
 
@@ -33,9 +36,11 @@ ssh "$HOST" "cd ~/marty-v1 \
     && git checkout -q $BRANCH \
     && git pull -q --ff-only origin $BRANCH \
     && mkdir -p ~/.config/systemd/user \
-    && cp marty.service ~/.config/systemd/user/ \
+    && cp marty.service marty-camera.service marty-checkin.service ~/.config/systemd/user/ \
+    && (systemctl --user disable -q --now marty-dashboard 2>/dev/null; rm -f ~/.config/systemd/user/marty-dashboard.service; true) \
     && systemctl --user daemon-reload \
-    && systemctl --user enable -q marty \
+    && systemctl --user enable -q marty marty-camera marty-checkin \
+    && systemctl --user restart marty-camera marty-checkin \
     && git log --oneline -1"
 
 if [ -n "$SKETCH" ]; then

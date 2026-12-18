@@ -1,3 +1,4 @@
+import collections
 import json
 import math
 import os
@@ -14,14 +15,41 @@ ENCODER_COUNTS = 4096
 
 # Raw encoder counts -> degrees, chosen so forward of vertical is positive.
 # Shoulder: raw reading rises as the arm goes back, so -1 (calibration, 2026-10-19).
-# Elbow: same, -1 (encoder_check.py 2, 2026-10-27).
-ANGLE_SIGN = [1, -1, -1, 1, 1]
+# Elbow: zero is its rest pose, positive runs from rest toward the far end, +1 (2026-11-30).
+ANGLE_SIGN = [1, -1, 1, 1, 1]
 
 # +1 if a positive action increases that joint's angle. Shoulder: positive action
 # raises the raw reading (encoder_check.py), i.e. moves the arm back, so -1.
-# Elbow: positive action moves the forearm up/back, so -1 (2026-10-27).
-# Only the shoulder and elbow are verified; set the others when their encoders go in.
-ACTION_SIGN = [1, -1, -1, 1, 1]
+# Elbow: positive action moves the forearm up/back (2026-10-27), which lowers the
+# angle under the old -1 sign and raises it under the new +1, so +1 (2026-11-30).
+# Tilt: +1, confirmed by tools/go_home (2026-11-30).
+# Base: -1. A positive action turns it right, which lowers the angle (left is positive).
+# With +1, homing ran it left past 137 deg and the limit blocked the way back (2026-12-06).
+ACTION_SIGN = [-1, -1, 1, 1, 1]
+
+# Fixed range per joint in degrees from its zero: (min_limit, max_limit, home).
+# Calibration only sets each joint's zero; limits and home come from here.
+# Home is the pose that sits well with gravity when power is off.
+JOINT_RANGES = {
+    0: (-90.0, 90.0, 0.0),      # base: 0 = arm straight
+    1: (-52.3, 102.7, -22.9),   # shoulder: 0 = vertical
+    2: (-4.0, 137.4, 0.0),      # elbow: 0 = at rest (was -5.8; went too far down, 2026-12-13)
+    3: (-90.0, 90.0, -51.9),    # tilt: 0 = straight, no tilt
+    4: (-90.0, 90.0, 0.0),      # spinner: 0 = straight
+}
+
+# Back homes one joint at a time in this order, to avoid running into things:
+# spinner, shoulder, base, elbow, tilt. Before the spinner: shoulder back to 20 deg,
+# tilt and elbow clear of it (below).
+HOME_ORDER = [4, 1, 0, 2, 3]
+# With the elbow at rest the spinner can't turn (Robert 2026-12-07), so before homing the
+# spinner the elbow moves out to this; it comes back to rest later in HOME_ORDER. Tilt at or
+# past its home toward -90 pins it too, so first tilt straightens to this far past home.
+ELBOW_SPINNER_CLEARANCE_DEG = 10.0
+TILT_SPINNER_CLEARANCE_DEG = 10.0
+# A failed grasp can leave the gripper pressed on the table, pinning the spinner (Robert
+# 2026-12-14): before anything else, a shoulder leaning forward past this comes back to it.
+SHOULDER_SPINNER_CLEARANCE_DEG = 20.0
 
 HOME_TOLERANCE_DEG = 1.0
 HOME_SLOW_DEG = 10.0     # start slowing down this far from home
@@ -30,15 +58,79 @@ HOME_MAX_SPEED = 0.5     # ~8 deg/s on the shoulder
 
 # Soft limits. The encoder reaches us up to ~200ms late, so slow down well
 # before a limit and stop a little short of it.
-LIMIT_SLOW_DEG = 10.0    # cap speed toward a limit within this distance
+LIMIT_SLOW_DEG = [10.0, 10.0, 10.0, 10.0, None]  # per joint: cap speed toward a limit within this
+# The spinner brakes by distance instead (Robert 2026-12-01: getting to 90 fast is a win).
+# Its encoder reading is up to ENCODER_LATENCY_S old, so it first estimates where it
+# really is from what it was told to do since (modelling the firmware's ramp), then
+# goes no faster than it can stop in the room left at the firmware's deceleration.
+ENCODER_LATENCY_S = 0.2
+STEPS_PER_DEG = {4: 3200 / 360}
+MAX_STEP_RATE = {4: 1200}  # firmware cap, steps/s (E1_MAX_RATE)
+ACCEL_DEG_S2 = {4: 4000 / (3200 / 360)}  # firmware E1_ACCEL 4000 steps/s^2, ~450 deg/s^2
+GRIPPER_OPEN = -1  # gripper step direction that opens it
+GRIPPER_SCAN_S = 1.0  # how often to look for an unplugged gripper
+GRIPPER_DROP_S = 1.0  # silent this long = unplugged; shorter dropouts recover in place
+GRIPPER_HOME_STALL_LOOPS = 10  # homing stops waiting on a gripper whose goal hasn't moved this many loops
 LIMIT_SLOW_SPEED = 0.15  # ~5 deg/s on the shoulder, ~1 deg of overshoot
 LIMIT_MARGIN_DEG = 1.0   # block motion toward a limit this far short of it
 
+# Step delay (us) at the smallest action, per joint; full stick is 200 us for all.
+# The spinner is 3200 steps/rev, so 1800 us would be ~63 deg/s, too fast for homing
+# and the limit slow zone. 30000 us with a geometric curve gives ~5 deg/s at 0.15
+# (HOME_MIN_SPEED) and still reaches the firmware's 1200 steps/s cap near 3/4 stick.
+SLOWEST_DELAY_US = [1800, 1800, 1800, 1800, 30000]
+FASTEST_DELAY_US = 200
 
-def _order_limits(cal):
-    """min_limit is the smaller angle, whichever end was captured first."""
-    if 'min_limit' in cal and 'max_limit' in cal and cal['min_limit'] > cal['max_limit']:
-        cal['min_limit'], cal['max_limit'] = cal['max_limit'], cal['min_limit']
+
+
+def _derive(joint, zero_raw):
+    """A joint's calibration entry: its zero plus the fixed range and home."""
+    lo, hi, home = JOINT_RANGES[joint]
+    return {'zero_raw': zero_raw, 'min_limit': lo, 'max_limit': hi, 'home': home}
+
+
+def step_delays_us(magnitudes):
+    """Step delay per motor for action magnitudes 0..1 (smaller = faster).
+
+    Magnitude 0.1..1.0 maps to slowest..fastest; t=0 at 0.1, t=1 at 1.0.
+    """
+    t = np.clip((np.asarray(magnitudes, dtype=float) - 0.1) / 0.9, 0, 1)
+    slowest = np.array(SLOWEST_DELAY_US, dtype=float)
+    linear = slowest - t * (slowest - FASTEST_DELAY_US)
+    # A long slowest delay needs a geometric curve, or most of the stick is a crawl
+    geometric = slowest * (FASTEST_DELAY_US / slowest) ** t
+    return np.where(slowest > 1800, geometric, linear)
+
+
+def joint_speed_deg_s(j, magnitude):
+    """How fast joint j turns at this action magnitude (joints in STEPS_PER_DEG only)."""
+    if magnitude == 0:
+        return 0.0
+    mags = np.zeros(5)
+    mags[j] = abs(magnitude)
+    rate = min(1e6 / step_delays_us(mags)[j], MAX_STEP_RATE[j])
+    return rate / STEPS_PER_DEG[j]
+
+
+def brake_magnitude(j, room_deg):
+    """Largest action magnitude at which joint j can still stop within room_deg
+    (its estimated real distance to the limit) at the firmware's deceleration."""
+    allowed = math.sqrt(2 * ACCEL_DEG_S2[j] * max(room_deg - LIMIT_MARGIN_DEG, 0))
+    if joint_speed_deg_s(j, 1.0) <= allowed:
+        return 1.0
+    lo, hi = 0.1, 1.0  # below 0.1 it creeps at the slowest speed anyway
+    for _ in range(20):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if joint_speed_deg_s(j, mid) <= allowed else (lo, mid)
+    return lo
+
+
+def slow_zone_deg(j):
+    """How far from a limit joint j starts slowing (for the dashboard)."""
+    if LIMIT_SLOW_DEG[j] is not None:
+        return LIMIT_SLOW_DEG[j]
+    v = joint_speed_deg_s(j, 1.0)
+    return v * ENCODER_LATENCY_S + v * v / (2 * ACCEL_DEG_S2[j]) + LIMIT_MARGIN_DEG
 
 
 class Arm():
@@ -65,7 +157,10 @@ class Arm():
         # Clear any startup messages
         self.server.reset_input_buffer()
 
-        # XR3230 bus servo on its own USB board; None if it isn't plugged in
+        # XR3230 bus servo on its own USB board; None if it isn't plugged in.
+        # Hot-pluggable: _read_gripper scans for it while it's missing.
+        self._mega_port = serial_interface
+        self._gripper_scan = Gripper.connect
         self.gripper = Gripper.connect(exclude=serial_interface)
 
         # Position tracking (from step counts + servo angle)
@@ -74,11 +169,12 @@ class Arm():
         # Raw AS5600 angle per joint, 0-4095; -1 = no sensor, no magnet, or read error
         self.encoders = [-1, -1, -1, -1, -1]
 
-        # {joint: {'zero_raw', 'home', 'min_limit', 'max_limit'}}, angles in degrees
+        # {joint: {'zero_raw', 'home', 'min_limit', 'max_limit'}}, angles in degrees;
+        # only zero_raw is saved, the rest comes from JOINT_RANGES
         self.calibration = self.load_calibration()
 
-        # Only calibration turns this off, so it can jog past the old limits
-        self.enforce_limits = True
+        # The joint being calibrated jogs without soft limits; the rest stay limited
+        self.unlimited_joint = None
         self._limited = set()  # joints currently held by a limit, for logging changes
 
     def step(self, action):
@@ -94,24 +190,17 @@ class Arm():
             observation: current position [x, y, z, e0, e1, gripper_ticks]
         """
 
-        MIN_DELAY = 200
-        MAX_DELAY = 1800
-
         action = np.array(action, dtype=float)
-        if self.enforce_limits:
-            action = self._apply_limits(action)
+        action = self._apply_limits(action)
+        self.last_action = action.copy()  # what the arm really got, for the dashboard
+        self._track_motion(action)
 
         motor_action = action[:5]
         servo_step = int(np.sign(action[5]))  # -1, 0 or +1 whatever the magnitude
 
         signs = np.sign(motor_action)
         magnitudes = np.abs(motor_action)
-
-        # Map magnitude 0.1->1.0 to delay MAX->MIN
-        # t=0 at mag=0.1, t=1 at mag=1.0
-        t = (magnitudes - 0.1) / 0.9
-        t = np.clip(t, 0, 1)
-        delays = MAX_DELAY - t * (MAX_DELAY - MIN_DELAY)
+        delays = step_delays_us(magnitudes)
 
         delays[3] = int(delays[3] * 0.5)
 
@@ -140,8 +229,33 @@ class Arm():
         return self.position
 
     def _read_gripper(self):
+        self._hot_plug_gripper()
         if self.gripper:
             self.position[5] = self.gripper.position()
+
+    def _hot_plug_gripper(self):
+        """Drop a gripper that has been silent GRIPPER_DROP_S (its board was unplugged and the
+        port is dead), and look for one at most every GRIPPER_SCAN_S while there's none."""
+        scan = getattr(self, '_gripper_scan', None)
+        if scan is None:
+            return  # built without __init__ (tests): no hot-plug
+        now = getattr(self, 'clock', time.monotonic)()
+        g = self.gripper
+        if g is not None:
+            if not getattr(g, '_lost', False):
+                self._gripper_lost_at = None
+            elif getattr(self, '_gripper_lost_at', None) is None:
+                self._gripper_lost_at = now
+            elif now - self._gripper_lost_at >= GRIPPER_DROP_S:
+                print("Gripper gone - looking for it again")
+                g.close()
+                self.gripper = None
+                self._gripper_lost_at = None
+                self._gripper_scan_at = now + GRIPPER_SCAN_S
+            return
+        if now >= getattr(self, '_gripper_scan_at', 0.0):
+            self._gripper_scan_at = now + GRIPPER_SCAN_S
+            self.gripper = scan(self._mega_port, quiet=True)
 
     def _read_state(self):
         """Read and parse any available state updates from the robot."""
@@ -192,33 +306,131 @@ class Arm():
                 pos[j] = self.raw_to_deg(j, self.encoders[j], cal['zero_raw'])
         return pos
 
+    def ready_to_home(self):
+        """True once every joint with a home has an encoder reading (none before the Mega's
+        first STATE after a reset), and there is at least one such joint."""
+        pos = self.joint_pos()
+        homed = [j for j, cal in self.calibration.items() if 'home' in cal]
+        return bool(homed) and not any(math.isnan(pos[j]) for j in homed)
+
     def home_action(self):
-        """Action that moves calibrated joints toward home, or None once all are within tolerance."""
+        """Action that moves one joint toward home and opens the gripper, or None once done.
+
+        Joints go one at a time in HOME_ORDER; joints without a home are skipped.
+        The gripper opens alongside (it can't hit anything by opening).
+        """
+        action = self._joint_home_action()
+        grip = self._gripper_home_step()
+        if action is None and grip == 0:
+            return None
+        if action is None:
+            action = np.zeros(6)
+        action[5] = grip
+        return action
+
+    def _gripper_home_step(self):
+        """GRIPPER_OPEN until the gripper's goal is at its open limit; 0 if done, not homed,
+        lost, or stuck (goal unchanged for GRIPPER_HOME_STALL_LOOPS, e.g. no 12 V)."""
+        g = self.gripper
+        if g is None or g.limits is None or g.goal == g.limits[0] or getattr(g, '_lost', False):
+            return 0
+        now = getattr(self, 'clock', time.monotonic)()
+        last = getattr(self, '_grip_home', None)
+        if last is None or now - last['at'] > 1.0 or last['goal'] != g.goal:
+            last = {'goal': g.goal, 'stalled': 0}  # new homing, or it moved
+        else:
+            last['stalled'] += 1
+        last['at'] = now
+        self._grip_home = last
+        if last['stalled'] >= GRIPPER_HOME_STALL_LOOPS:
+            if last['stalled'] == GRIPPER_HOME_STALL_LOOPS:
+                print("HOME: gripper isn't opening (no 12 V? blocked?) - not waiting for it")
+            return 0
+        return GRIPPER_OPEN
+
+    def _joint_home_action(self):
         homed = {j: cal for j, cal in self.calibration.items() if 'home' in cal}
         if not homed:
-            print("No home saved - press Start to calibrate")
             return None
 
         pos = self.joint_pos()
-        action = np.zeros(6)
-        for j, cal in homed.items():
+        for j in homed:
             if math.isnan(pos[j]):
                 print(f"No encoder reading on joint {j} - homing stopped")
                 return None
-            err = cal['home'] - pos[j]
+
+        spinner_off = 4 in homed and abs(homed[4]['home'] - pos[4]) > HOME_TOLERANCE_DEG
+        if spinner_off and 1 in homed and pos[1] > SHOULDER_SPINNER_CLEARANCE_DEG:
+            # Back, lifting the gripper off the table; shoulder goes on home later in HOME_ORDER
+            return self._move_toward_home(1, SHOULDER_SPINNER_CLEARANCE_DEG - pos[1])
+        tilt_clear = homed[3]['home'] + TILT_SPINNER_CLEARANCE_DEG if 3 in homed else None
+        if spinner_off and tilt_clear is not None and pos[3] < tilt_clear:
+            # Tilt at home or toward -90 pins the spinner too (Robert 2026-12-07): straighten
+            # it 10 deg past home first. Straightening only loosens the wrist, so it's safe
+            # with the spinner off home; tilt comes back to home last in HOME_ORDER.
+            return self._move_toward_home(3, tilt_clear - pos[3])
+        if spinner_off and 2 in homed and pos[2] < ELBOW_SPINNER_CLEARANCE_DEG:
+            # Slowly; lifting only ever moves it out, so jitter at the line can't oscillate
+            action = np.zeros(6)
+            action[2] = ACTION_SIGN[2] * HOME_MIN_SPEED
+            return action
+
+        for j in HOME_ORDER:
+            if j not in homed:
+                continue
+            err = homed[j]['home'] - pos[j]
             if abs(err) <= HOME_TOLERANCE_DEG:
                 continue
-            speed = HOME_MIN_SPEED + (HOME_MAX_SPEED - HOME_MIN_SPEED) * min(abs(err) / HOME_SLOW_DEG, 1.0)
-            action[j] = ACTION_SIGN[j] * np.sign(err) * speed
+            return self._move_toward_home(j, err)
+        return None
 
-        return None if np.all(action == 0) else action
+    def _move_toward_home(self, j, err):
+        """Action driving joint j by err degrees toward home, slowing over the last HOME_SLOW_DEG."""
+        speed = HOME_MIN_SPEED + (HOME_MAX_SPEED - HOME_MIN_SPEED) * min(abs(err) / HOME_SLOW_DEG, 1.0)
+        action = np.zeros(6)
+        action[j] = ACTION_SIGN[j] * np.sign(err) * speed
+        return action
+
+    def _track_motion(self, action):
+        """Model how fast each braking joint is really turning (the firmware ramps toward
+        the commanded speed) and remember it for ENCODER_LATENCY_S."""
+        now = getattr(self, 'clock', time.monotonic)()
+        if not hasattr(self, '_motion'):
+            self._motion = {j: {'v': 0.0, 'at': now, 'history': collections.deque()} for j in STEPS_PER_DEG}
+        for j, m in self._motion.items():
+            target = ACTION_SIGN[j] * np.sign(action[j]) * joint_speed_deg_s(j, abs(action[j]))
+            dv = ACCEL_DEG_S2[j] * (now - m['at'])
+            m['v'] = min(m['v'] + dv, target) if target > m['v'] else max(m['v'] - dv, target)
+            m['at'] = now
+            m['history'].append((now, m['v']))
+            while m['history'] and m['history'][0][0] < now - ENCODER_LATENCY_S - 0.1:
+                m['history'].popleft()
+
+    def _travel_since_reading(self, j):
+        """Degrees joint j has (by the model) turned during the encoder's latency."""
+        motion = getattr(self, '_motion', {}).get(j)
+        if not motion or not motion['history']:
+            return 0.0
+        now = getattr(self, 'clock', time.monotonic)()
+        start = now - ENCODER_LATENCY_S
+        points = list(motion['history'])
+        travel = 0.0
+        for (t0, v), (t1, _) in zip(points, points[1:] + [(now, None)]):
+            lo, hi = max(t0, start), min(t1, now)
+            if hi > lo:
+                travel += v * (hi - lo)
+        return travel
 
     def _apply_limits(self, action):
         """Slow, then block, motion toward a joint's calibrated limits; block it entirely with no reading."""
         pos = self.joint_pos()
         limited = set()
+        u = self.unlimited_joint
+        if u is not None and self.encoders[u] < 0 and action[u] != 0:
+            action[u] = 0  # calibrating, but can't see it: don't move it blind
+            limited.add(u)
         for j, cal in self.calibration.items():
-            if 'max_limit' not in cal or action[j] == 0:
+            if 'max_limit' not in cal or action[j] == 0 or j == self.unlimited_joint:
                 continue
             if math.isnan(pos[j]):
                 action[j] = 0  # no reading: don't move a joint we can't see
@@ -230,7 +442,14 @@ class Arm():
             if room <= LIMIT_MARGIN_DEG:
                 action[j] = 0
                 limited.add(j)
-            elif room <= LIMIT_SLOW_DEG:
+            elif LIMIT_SLOW_DEG[j] is None:
+                room_now = room - moving * self._travel_since_reading(j)  # where it really is
+                if room_now <= LIMIT_MARGIN_DEG:
+                    action[j] = 0
+                    limited.add(j)
+                else:
+                    action[j] = np.sign(action[j]) * min(abs(action[j]), brake_magnitude(j, room_now))
+            elif room <= LIMIT_SLOW_DEG[j]:
                 action[j] = np.sign(action[j]) * min(abs(action[j]), LIMIT_SLOW_SPEED)
 
         if limited != self._limited:
@@ -240,21 +459,28 @@ class Arm():
 
     @staticmethod
     def load_calibration():
+        """{joint: {'zero_raw', 'min_limit', 'max_limit', 'home'}} for each joint with a saved zero."""
         if not os.path.exists(CALIBRATION_FILE):
             return {}
         with open(CALIBRATION_FILE) as f:
-            calibration = {int(j): cal for j, cal in json.load(f).items()}
-        for cal in calibration.values():
-            _order_limits(cal)
+            saved = {int(j): cal for j, cal in json.load(f).items()}
+        calibration = {}
+        for j, cal in saved.items():
+            if j == 2 and 'home' in cal:
+                # Old format: the elbow's zero was vertical, under the old -1 sign.
+                # Under the new sign its limits and home would be ~60 deg off.
+                print("CALIBRATION: elbow entry is the old format - ignoring it, recalibrate the elbow")
+                continue
+            calibration[j] = _derive(j, cal['zero_raw'])
         return calibration
 
     def save_calibration(self, captured):
-        """Merge captured joints into the calibration file; other joints keep their values."""
-        for cal in captured.values():
-            _order_limits(cal)
-        self.calibration.update(captured)
+        """Merge captured zeros into the calibration; the file stores zeros only."""
+        for j, cal in captured.items():
+            self.calibration[j] = _derive(j, cal['zero_raw'])
         with open(CALIBRATION_FILE, 'w') as f:
-            json.dump({str(j): cal for j, cal in sorted(self.calibration.items())}, f, indent=2)
+            json.dump({str(j): {'zero_raw': cal['zero_raw']} for j, cal in sorted(self.calibration.items())},
+                      f, indent=2)
 
     @staticmethod
     def get_arduino_port():

@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MARTY // ARM CONTROL</title>
+<link rel="stylesheet" href="/static/hud.css">
+</head>
+<body>
+
+<div id="boot" aria-hidden="true"><pre id="boot-text"></pre></div>
+<header class="panel">
+  <div class="brand">MARTY <span class="dim">v1</span> <span class="sep">▸</span> <span id="link">CONNECTING</span></div>
+  <nav class="tabs"><button id="tab-hud" class="tab active">CONFIGURATION</button><button id="tab-record" class="tab">RECORD</button><button id="tab-run" class="tab">RUN</button></nav>
+  <div class="mode">MODE <b id="mode">—</b></div>
+  <div class="padstat"><span id="pad-dot" class="dot"></span> <span id="pad-name">NO PAD</span></div>
+  <div class="rate"><span id="rate">0</span> Hz</div>
+</header>
+
+<div id="link-lost" role="status" hidden>LINK LOST <small id="link-lost-detail">waiting for marty</small></div>
+
+<main>
+  <div class="col" id="left">
+    <section id="camera-panel" class="panel corners">
+      <div class="label" id="cam-label">CAM 01</div>
+      <canvas id="noise" width="160" height="90"></canvas>
+      <img id="camera" alt="" hidden>
+      <svg id="cam-roll" viewBox="-160 -90 320 180" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+      <div class="no-signal" id="no-signal">NO SIGNAL</div>
+      <div class="cam-clock" id="clock"></div>
+      <button id="cam-lock" title="Keep arm-up at the top of the picture (display only; recordings stay raw)">LOCK UP</button>
+    </section>
+
+    <section id="prompt" class="panel" hidden>
+      <div id="prompt-text"></div>
+      <button id="cancel" hidden>CANCEL</button>
+    </section>
+
+    <div id="gauges">
+      <div id="gripper-panel" class="panel gauge">
+        <div class="label">GRIPPER</div>
+        <svg id="grip-meter" viewBox="0 10 120 45"></svg>
+        <div class="big" id="gripper-pos">—</div>
+        <div class="small" id="gripper-state">not connected</div>
+        <button id="home-gripper" title="Finds the open and closed stops by stalling into each">CALIBRATE</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="col" id="right">
+    <section id="arm-panel" class="panel">
+      <div class="label">ARM // SIDE VIEW</div>
+      <svg id="arm" viewBox="-215 -320 430 335" preserveAspectRatio="xMidYMid meet"></svg>
+    </section>
+
+    <section id="record-panel" class="panel" hidden>
+      <div class="label">RECORD // DEMOS</div>
+      <label class="field">TASK
+        <input id="task" type="text" maxlength="200" placeholder="describe the task, e.g. pick up the red cup" autocomplete="off">
+      </label>
+      <dl class="readout">
+        <dt>RECORDER</dt><dd><span id="rec-dot" class="dot"></span> <span id="rec-name">NONE</span></dd>
+        <dt>PHASE</dt><dd id="rec-phase">—</dd>
+        <dt>EPISODE</dt><dd><span id="rec-episode">—</span> <span class="dim">STEP</span> <span id="rec-step">—</span></dd>
+        <dt>KEPT</dt><dd id="rec-kept">—</dd>
+        <dt>LINK</dt><dd><span id="rec-link">—</span> <span class="dim">FUMBLE</span> <span id="rec-fumble">—</span></dd>
+      </dl>
+      <div id="rec-hint"></div>
+      <div class="rec-buttons">
+        <button id="rec-start">START</button><button id="rec-done">DONE</button>
+        <button id="rec-keep">KEEP</button><button id="rec-discard">DISCARD</button>
+      </div>
+      <div class="stats">
+        <div class="label-inline">DATASET <span id="stats-total" class="stats-total"></span></div>
+        <table id="stats-table">
+          <thead><tr><th>TASK</th><th></th><th>DEMOS</th><th>TODAY</th><th>MIN</th><th>AVG</th><th>IDLE</th><th title="demos with a fumble mark">FUMB</th><th>SIZE</th><th>LAST</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div id="stats-empty" class="dim">No demos yet.</div>
+        <div id="stats-msg" class="dim"></div>
+        <div id="phrases" hidden>
+          <div class="phrases-head">PHRASES <span id="phrases-task"></span></div>
+          <div class="phrases-cols">
+            <label>TRAIN <span class="dim">· one per line · the description above always trains</span>
+              <textarea id="phrases-train" rows="7" spellcheck="true"></textarea></label>
+            <label>EVAL <span class="dim">· held out of training</span>
+              <textarea id="phrases-eval" rows="7" spellcheck="true"></textarea></label>
+          </div>
+          <div class="phrases-actions"><button id="phrases-save">SAVE</button> <button id="phrases-cancel">CANCEL</button>
+            <span id="phrases-msg"></span></div>
+        </div>
+      </div>
+      <div class="pad-help">
+        <div class="label-inline">CLIENT PAD</div>
+        <dl>
+          <dt>START</dt><dd>start a demo</dd>
+          <dt>START</dt><dd>again = done</dd>
+          <dt>RIGHT</dt><dd>keep <span class="dim">(Xbox B · 8BitDo A)</span></dd>
+          <dt>LEFT</dt><dd>discard <span class="dim">(Xbox X · 8BitDo Y)</span></dd>
+          <dt>BACK</dt><dd>home and discard</dd>
+          <dt>D-PAD</dt><dd>fumble</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section id="run-panel" class="panel" hidden>
+      <div class="label">RUN // POLICY ON LAB</div>
+      <dl class="readout">
+        <dt>LAB</dt><dd><span id="run-lab-dot" class="dot"></span> <span id="run-lab">—</span></dd>
+        <dt>MARTY</dt><dd id="run-marty">—</dd>
+        <dt>STATE</dt><dd id="run-state">—</dd>
+        <dt>MODEL</dt><dd id="run-model">—</dd>
+        <dt>STEPS</dt><dd id="run-steps-now" title="Set on the CONFIGURATION tab">—</dd>
+      </dl>
+      <label class="field">CHECKPOINT
+        <select id="run-ckpt"></select>
+      </label>
+      <label class="field" id="run-path-field" hidden>PATH ON LAB
+        <input id="run-path" type="text" placeholder="/home/…/checkpoints/something.pth" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="run-load"><button id="run-load">LOAD</button> <span id="run-model-msg"></span></div>
+      <label class="field">COMMAND
+        <input id="run-text" type="text" maxlength="200" placeholder="pick up the orange cube" autocomplete="off">
+      </label>
+      <div class="rec-buttons"><button id="run-go">RUN</button><button id="run-stop">STOP</button><button id="run-home">HOME</button></div>
+      <div id="run-msg"></div>
+      <dl class="readout">
+        <dt>NOW</dt><dd id="run-now">—</dd>
+        <dt>LAST</dt><dd id="run-last">—</dd>
+      </dl>
+      <div class="pad-help dim">The pad still drives and BACK still homes; START won't begin a demo on this tab.
+        marty's own pad always wins.</div>
+    </section>
+
+    <section id="policy-panel" class="panel">
+      <div class="label">POLICY</div>
+      <label class="field">STEPS PER PLAN
+        <span class="run-steps"><input id="steps" type="number" inputmode="numeric" min="1" step="1" disabled
+          title="How many of the predicted steps run before the model predicts again"> <span id="steps-hint" class="dim"></span></span>
+      </label>
+      <div id="steps-msg" class="small dim">Used by every run, from this page or by voice.</div>
+    </section>
+
+    <section id="speaker-panel" class="panel">
+      <div class="label">SPEAKER</div>
+      <div class="speaker-row">
+        <input id="volume" type="range" min="0" max="100" step="1" value="40" disabled
+               title="marty's speaker volume; marty beeps at the new level">
+        <span id="volume-value">—</span>
+      </div>
+      <div id="volume-status" class="small dim"></div>
+    </section>
+
+    <section id="controller-panel" class="panel">
+      <div class="label">STATION PAD <span id="pad-where"></span></div>
+      <svg id="pad" viewBox="0 0 300 160" preserveAspectRatio="xMidYMid meet"></svg>
+      <div id="actions"></div>
+      <button id="bt-toggle" title="Scan for and pair a Bluetooth gamepad on marty">PAIR PAD</button>
+      <div id="bt" hidden>
+        <div class="bt-head"><button id="bt-scan">SCAN</button> <span id="bt-status" class="small"></span></div>
+        <div class="small">Put the pad in pairing mode, scan, then PAIR it. The robot picks it up on its own.</div>
+        <ul id="bt-list"></ul>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div id="scanlines" aria-hidden="true"></div>
+<script src="/static/hud.js"></script>
+</body>
+</html>
