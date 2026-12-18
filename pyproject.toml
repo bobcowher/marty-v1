@@ -21,7 +21,7 @@ station = [
 ]
 
 [tool.setuptools]
-packages = ["marty_gym", "marty_client", "station"]
+packages = ["marty_gym", "marty_client", "station", "vla_server"]
 
 [tool.setuptools.package-data]
 station = ["static/*"]

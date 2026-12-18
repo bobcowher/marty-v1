@@ -1,0 +1,13 @@
+[Unit]
+Description=VLA server (vla_server): marty-v1-vla policy on the RTX 3060, command inbox on 5570
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/robertcowher/pythonprojects/marty-v1
+ExecStart=/home/robertcowher/anaconda3/envs/marty-vla-server/bin/python -m vla_server --vla-repo /home/robertcowher/pythonprojects/marty-v1-vla --gpu 3060
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
