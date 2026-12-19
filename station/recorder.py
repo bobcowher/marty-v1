@@ -43,7 +43,7 @@ def git_commit(path='.'):
 
 class DemoRecorder:
 
-    def __init__(self, env, pad, root='dataset', done_steps=20, max_steps=2400, no_gripper=False,
+    def __init__(self, env, pad, root='dataset', done_steps=40, max_steps=2400, no_gripper=False,
                  data_commit=None):
         self.env = env
         self.pad = pad
