@@ -223,3 +223,56 @@ def test_go_home_stops_waiting_when_told_to(env, robot):
 
 def test_go_home_returns_none_when_homed(env, robot):
     assert env.unwrapped.go_home(lambda: None) is None
+
+
+# ---- poses --------------------------------------------------------------------------------------
+def pose_env(robot):
+    return make_env('live', host='127.0.0.1', client_name=NAME, state_port=robot.state_port,
+                    control_port=robot.control_port, camera_port=robot.camera_port)
+
+
+def answer_pose(robot, status, reason=None):
+    """Once the env asks, say the move is under way, then how it ended."""
+    def run():
+        while not robot.kinds('pose'):
+            time.sleep(0.005)
+        m = robot.kinds('pose')[0]
+        move = {'client': NAME, 'seq': m['seq'], 'name': m['name'], 'reason': None}
+        robot.update(pose_moves=[{**move, 'status': 'moving'}])
+        time.sleep(0.3)
+        robot.update(pose_moves=[{**move, 'status': status, 'reason': reason}])
+    threading.Thread(target=run, daemon=True).start()
+
+
+def test_go_to_pose_waits_and_keeps_saying_hello():
+    robot = FakeRobot()
+    robot.update(pose_moves=[{'client': NAME, 'seq': 0, 'name': 'old', 'status': 'failed', 'reason': 'old news'}])
+    env = pose_env(robot)
+    try:
+        answer_pose(robot, 'done')
+        assert env.go_to_pose('forward', base_offset=-30) is None
+        assert robot.kinds('pose')[0]['base_offset'] == -30 and len(robot.kinds('hello')) >= 2
+    finally:
+        env.close(); robot.close()
+
+
+def test_go_to_pose_raises_with_the_reason():
+    robot = FakeRobot()
+    robot.update(pose_moves=[])
+    env = pose_env(robot)
+    try:
+        answer_pose(robot, 'failed', "Elbow stopped turning")
+        with pytest.raises(RuntimeError, match="Elbow stopped turning"):
+            env.go_to_pose('forward')
+    finally:
+        env.close(); robot.close()
+
+
+def test_go_to_pose_on_an_older_marty_says_to_deploy():
+    robot = FakeRobot()
+    env = pose_env(robot)
+    try:
+        with pytest.raises(RuntimeError, match="deploy"):
+            env.go_to_pose('forward')
+    finally:
+        env.close(); robot.close()

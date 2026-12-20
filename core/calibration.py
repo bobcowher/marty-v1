@@ -19,15 +19,16 @@ CONFIRM_REZERO = "That is far from the old zero. Press Start again to confirm"
 GRIPPER_HOMING = "Homing gripper"
 GRIPPER_HOMED = "Gripper homed"
 GRIPPER_FAILED = "Gripper homing failed. Gripper locked"
+MOVING = "Moving"  # core/poses.py, before a move to a saved pose
 
 
 def prompt(joint):
     return f"{JOINT_NAMES[joint]}: move to {ZERO_POSE[joint]}, then press Start"
 
 
-# Everything calibration can say, so the voice can render it ahead of time
+# Everything main.py can say, so the voice can render it ahead of time
 PHRASES = [prompt(j) for j in range(len(JOINT_NAMES))] + [
-    SAVED, CANCELLED, CONFIRM_REZERO, GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED]
+    SAVED, CANCELLED, CONFIRM_REZERO, GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED, MOVING]
 
 
 class Calibration:

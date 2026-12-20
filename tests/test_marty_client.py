@@ -136,3 +136,15 @@ def test_a_request_is_not_held_up_by_a_host_that_does_not_resolve():
     finally:
         t.join(9)
         rep.close(0)
+
+
+def test_a_new_connection_never_reuses_a_seq():
+    robot = FakeRobot()
+    seqs = []
+    for _ in range(2):
+        m = connect(robot)
+        seqs.append(m.request_pose('forward'))
+        time.sleep(0.01)
+        m.close()
+    robot.close()
+    assert seqs[1] > seqs[0] > 1

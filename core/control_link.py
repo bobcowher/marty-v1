@@ -24,15 +24,17 @@ HOME_ALIVE_S = 1.0    # client-requested homing needs a message at least this of
                       # (0.25 s let a Wi-Fi blip strand the arm mid-homing, 2026-12-07)
 
 
-def arbitrate(pad_action, homing, calibrating, client_action):
+def arbitrate(pad_action, homing, calibrating, client_action, posing=False):
     """(source, action) for this loop, highest priority first: the robot's pad, then
-    homing / calibration (the caller runs those), then the controlling client."""
+    homing / calibration / a pose move (the caller runs those), then the controlling client."""
     if pad_action is not None:
         return 'pad', pad_action
     if homing:
         return 'homing', None
     if calibrating:
         return 'calibration', None
+    if posing:
+        return 'pose', None
     if client_action is not None:
         return 'client', client_action
     return None, None
@@ -61,7 +63,7 @@ class ControlLink:
         self._errors = set()
 
     def poll(self):
-        """Take every pending message; return the session and home messages in order."""
+        """Take every pending message; return the session, home and pose messages in order."""
         commands = []
         while True:
             try:
@@ -83,7 +85,7 @@ class ControlLink:
                 entry['status'] = msg['status']
             elif msg['kind'] == 'action':
                 self._take_action(client, msg['action'], now)
-            elif msg['kind'] in ('session', 'home'):
+            elif msg['kind'] in ('session', 'home', 'pose'):
                 commands.append(msg)
         return commands
 
@@ -126,6 +128,12 @@ class ControlLink:
             self._link_stop = True
         self._action = None
         return None
+
+    def driver(self):
+        """Who sent actions within CLAIM_S, or None. Unlike state()'s client, hellos don't count."""
+        if self.controller is None or self.clock() - self._action_at > CLAIM_S:
+            return None
+        return self.controller
 
     def pop_link_stop(self):
         """True once after a hold expired on a nonzero action."""

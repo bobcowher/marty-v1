@@ -384,9 +384,10 @@ class Arm():
             return self._move_toward_home(j, err)
         return None
 
-    def _move_toward_home(self, j, err):
-        """Action driving joint j by err degrees toward home, slowing over the last HOME_SLOW_DEG."""
-        speed = HOME_MIN_SPEED + (HOME_MAX_SPEED - HOME_MIN_SPEED) * min(abs(err) / HOME_SLOW_DEG, 1.0)
+    def _move_toward_home(self, j, err, max_speed=HOME_MAX_SPEED):
+        """Action driving joint j by err degrees toward home (or a pose: core/poses.py), slowing
+        over the last HOME_SLOW_DEG."""
+        speed = HOME_MIN_SPEED + (max_speed - HOME_MIN_SPEED) * min(abs(err) / HOME_SLOW_DEG, 1.0)
         action = np.zeros(6)
         action[j] = ACTION_SIGN[j] * np.sign(err) * speed
         return action

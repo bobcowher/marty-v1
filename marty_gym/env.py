@@ -22,7 +22,8 @@ from marty_gym.live import LiveBackend
 from marty_gym.sim import SimBackend
 
 LINK_STALE_S = 0.25  # newest state older than this means the link is not ok
-HELLO_EVERY_S = 0.1  # while waiting on homing, so main.py knows this client is alive
+HELLO_EVERY_S = 0.1  # while waiting on homing or a pose, so main.py knows this client is alive
+POSE_ANSWER_S = 3.0  # main.py lists a pose request in its state well within this
 
 
 class MartyEnv(gym.Env):
@@ -68,6 +69,36 @@ class MartyEnv(gym.Env):
             time.sleep(HELLO_EVERY_S)
         self._prev = None
         return None
+
+    def go_to_pose(self, name, base_offset=0.0, timeout_s=120, abort=lambda: None):
+        """Go to a saved pose, its base turned by base_offset degrees, and wait. None once there;
+        RuntimeError saying why if main.py refuses or stops short. abort() as in go_home()."""
+        if 'pose_moves' not in self.backend.newest_state()[0]:
+            raise RuntimeError("marty's main.py doesn't know poses: deploy it")
+        seq = self.backend.request_pose(name, base_offset)
+        asked = time.monotonic()
+        while True:
+            reason = abort()
+            if reason:
+                return reason
+            move = next((m for m in self.backend.newest_state()[0]['pose_moves']
+                         if m['client'] == self.client_name and m['seq'] == seq), None)
+            if move and move['status'] == 'done':
+                self._prev = None
+                return None
+            if move and move['status'] == 'failed':
+                raise RuntimeError(move['reason'])
+            waited = time.monotonic() - asked
+            if move is None and waited > POSE_ANSWER_S:
+                raise TimeoutError("marty didn't answer the pose request")
+            if waited > timeout_s:
+                raise TimeoutError(f"marty didn't reach {name!r} within {timeout_s} s")
+            self.backend.hello()
+            time.sleep(HELLO_EVERY_S)
+
+    def request_pose(self, name):
+        """Ask for a pose without waiting. The caller keeps sending hellos, or main.py stops."""
+        return self.backend.request_pose(name)
 
     def act(self, action):
         """Send one action now, without waiting out the control period (teleop between demos)."""

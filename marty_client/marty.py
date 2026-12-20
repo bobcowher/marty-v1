@@ -124,7 +124,9 @@ class Marty:
         self._push.setsockopt(zmq.IMMEDIATE, 1)
         self._push.connect(f"tcp://{host}:{control_port}")
         self._cam = subscriber(ctx, f"tcp://{host}:{camera_port}", rcvhwm=2)
-        self._seq = 0
+        # From the clock, not 0: a new connection under the same name must never match an answer
+        # to the last one's request (a pose's old 'done' read as having arrived, 2026-12-19)
+        self._seq = time.time_ns() // 1_000_000
         self._lock = threading.Condition()
         self._state = None
         self._state_seq = 0
@@ -222,6 +224,12 @@ class Marty:
 
     def request_home(self):
         self._send(protocol.home_msg(self.client_name, self._next_seq()))
+
+    def request_pose(self, name, base_offset=0.0):
+        """Ask main.py to go to a saved pose; the seq its outcome is listed under in state."""
+        seq = self._next_seq()
+        self._send(protocol.pose_msg(self.client_name, seq, name, base_offset))
+        return seq
 
     def newest_state(self, timeout=1.0):
         with self._lock:

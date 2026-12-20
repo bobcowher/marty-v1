@@ -13,6 +13,7 @@ from core.calibration import Calibration
 from core.control_link import ControlLink, arbitrate
 from core.controller import action_from, on_disconnect, presses
 from core.dashboard_link import DashboardLink, handle, state as dashboard_state
+from core.poses import PoseMover, PoseStore, busy_reason, interruption
 from core.robot import Arm
 from core.session import Session, start_error
 from core.speaker import Speaker
@@ -31,7 +32,9 @@ command_interval = 1.0 / COMMAND_RATE_HZ
 # Start: lock the zero of the joint picked on the dashboard
 # Back: go home; cancels calibration in progress
 
-calibration = Calibration(robot, say=VoicePublisher().say)
+voice = VoicePublisher()
+calibration = Calibration(robot, say=voice.say)
+mover = PoseMover(robot, PoseStore(), say=voice.say)  # client-requested moves to saved poses
 dashboard = DashboardLink()
 bt = BtWorker(Bluetooth())  # bluetoothctl on worker threads; the loop only reads snapshots
 speaker = Speaker()  # volume; amixer on a thread
@@ -73,6 +76,8 @@ while True:
 
     if was_connected and not pad_state.connected:
         on_disconnect(robot, calibration)
+        if mover.active:
+            mover.stop("the robot's pad disconnected")
         if home_requester is None:
             homing = False
     was_connected = pad_state.connected
@@ -98,8 +103,11 @@ while True:
             homing = True
             home_requester = msg['client']
             print(f"HOME: going home for {home_requester}")
+        elif msg['kind'] == 'pose':
+            mover.start(msg, busy_reason(msg['client'], homing, calibration.active, session.phase, link.driver()))
 
-    if dashboard.poll(lambda cmd: handle(cmd, calibration, session, start_check, bt=bt, speaker=speaker)):
+    if dashboard.poll(lambda cmd: handle(cmd, calibration, session, start_check, bt=bt, speaker=speaker,
+                                         mover=mover)):
         # Gripper homing blocked for seconds; presses made while waiting are
         # stale (a stale Start would lock a zero)
         pad.clear_presses()
@@ -109,7 +117,13 @@ while True:
     if homing:
         link.lock_out(keep=home_requester)
     sent = None  # what the arm got this loop (after limits), for the dashboard
-    source, action = arbitrate(action_from(pad_state), homing, calibration.active, link.client_action())
+    pad_action, client_action = action_from(pad_state), link.client_action()
+    if mover.active:
+        why = interruption(pad_action, homing, calibration.active, session.phase, client_action)
+        if why:
+            mover.stop(why)
+            robot.stop()
+    source, action = arbitrate(pad_action, homing, calibration.active, client_action, posing=mover.active)
 
     if source == 'pad':
         if homing:
@@ -139,6 +153,13 @@ while True:
             else:
                 robot.step(home_action)
                 sent = robot.last_action
+    elif source == 'pose':
+        pose_action = mover.step(link.alive(mover.client))
+        if pose_action is None:  # about to start, there, or stopped short
+            robot.stop()
+        else:
+            robot.step(pose_action)
+            sent = robot.last_action
     elif source == 'client':
         if action.any():
             robot.step(action)
@@ -153,7 +174,7 @@ while True:
     if loop_count % STATE_EVERY == 0:
         dashboard.publish(dashboard_state(robot, calibration, pad_state, pad.name, sent, homing,
                                           link=link, session=session, homes_completed=homes_completed,
-                                          action_source=source if sent is not None else None))
+                                          action_source=source if sent is not None else None, mover=mover))
 
     # Rate limit to prevent flooding serial
     elapsed = time.time() - loop_start

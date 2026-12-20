@@ -10,6 +10,7 @@ import time
 
 import zmq
 
+from core import poses as pose_moves
 from core.calibration import JOINT_NAMES
 from core.robot import slow_zone_deg
 from marty_gym.protocol import PROTOCOL_VERSION
@@ -28,7 +29,7 @@ def encoder_status(raw):
 
 
 def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=False, *,
-          link=None, session=None, action_source=None, homes_completed=0):
+          link=None, session=None, action_source=None, homes_completed=0, mover=None):
     """Everything the dashboard and clients see, JSON-serializable (None where unknown).
 
     action is what main.py sent the arm this loop (sticks, homing or a client), None when
@@ -63,18 +64,22 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
         'session': session.state() if session else None,
         'action_source': action_source,
         'homes_completed': homes_completed,
+        **(mover.state() if mover else {}),
         't': time.monotonic(),  # same clock as camera frames, for pairing them
     }
 
 
-def handle(cmd, calibration, session=None, start_check=lambda: None, bt=None, speaker=None):
+def handle(cmd, calibration, session=None, start_check=lambda: None, bt=None, speaker=None, mover=None):
     """Run one dashboard command; {'ok': True} or {'ok': False, 'error': ...}.
 
     bt commands ({'cmd': 'bt', 'action': ..., 'mac': ...}) go to a BtWorker, which never
     blocks: 'devices' answers with its snapshot, the rest start a job.
     volume ({'cmd': 'volume'[, 'level': percent]}) reads or sets the speaker (core.speaker),
-    which also never blocks."""
+    which also never blocks.
+    pose_moves.COMMANDS save and delete poses and set the rules for moving to them."""
     name = cmd.get('cmd')
+    if name in pose_moves.COMMANDS:
+        return mover.command(cmd) if mover else {'ok': False, 'error': 'no poses'}
     if name == 'volume':
         if speaker is None:
             return {'ok': False, 'error': 'no speaker'}
