@@ -320,6 +320,7 @@ function renderStatus() {
   else if (!S || isLost) mode = '—';
   else if (S.calibrating !== null) mode = 'CALIBRATING';
   else if (S.homing) mode = 'HOMING';
+  else if ((S.pose_moves || []).some(m => m.status === 'moving')) mode = 'POSING';
   else if (S.session && S.session.phase !== 'idle') mode = 'RECORDING';
   else if (S.action) mode = 'DRIVING';
   $('mode').textContent = mode;
@@ -366,6 +367,7 @@ function render() {
   renderPad();
   renderPrompt();
   renderGripper();
+  renderPoses();
   renderRecord();
 }
 
@@ -422,6 +424,104 @@ async function command(url) {
 }
 $('cancel').onclick = () => command('/api/cancel');
 
+// ---- POSES panel ------------------------------------------------------------------------
+// Poses and rules live on marty and come back in its state, so the page only asks and redraws.
+const SHORT = ['BASE', 'SHOULDER', 'ELBOW', 'TILT', 'ROTATE'];
+const SPINNER_JOINT = 4;
+let posesDrawn = null;    // what the panel was last built from
+let poseReply = null;     // {text, bad}: what the last save, delete or rule change said
+let poseMoveSeen = null;  // the newest move when poseReply was set: a later one replaces it
+function poseMove() { return S && S.pose_moves && S.pose_moves.length ? S.pose_moves[S.pose_moves.length - 1] : null; }
+const moveKey = m => m && `${m.client} ${m.seq} ${m.status}`;
+
+async function posesApi(action, body, done) {
+  let reply;
+  try {
+    reply = await (await fetch('/api/poses/' + action, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })).json();
+  } catch (e) { reply = { ok: false, error: 'station not reachable' }; }
+  poseReply = { text: reply.ok ? done : reply.error, bad: !reply.ok };
+  poseMoveSeen = moveKey(poseMove());
+  posesDrawn = null;  // a refused change goes back to what marty has
+  renderPoses();
+  return reply.ok;
+}
+const setRules = rules => posesApi('rules', { rules }, 'Rules saved');
+
+function drawPoses() {
+  const rows = $('pose-table').tBodies[0], names = Object.keys(S.poses).sort();
+  rows.replaceChildren();
+  $('pose-empty').hidden = names.length > 0;
+  for (const name of names) {
+    const tr = h('tr', {}, rows);
+    h('td', {}, tr).textContent = name;
+    h('td', { class: 'dim' }, tr).textContent = S.poses[name].map((a, j) => `${SHORT[j]}\u00a0${Math.round(a)}`).join('  ');
+    const buttons = h('td', {}, tr);
+    const go = h('button', { class: 'pose-go' }, buttons), del = h('button', { class: 'pose-del' }, buttons);
+    go.textContent = 'GO';
+    del.textContent = 'DELETE';
+    go.onclick = () => posesApi('go', { name }, `Going to ${name}`);
+    del.onclick = () => { if (confirm(`Delete the pose "${name}"?`)) posesApi('delete', { name }, `Deleted ${name}`); };
+  }
+  const order = S.pose_rules.unfold_order;
+  $('rule-order').replaceChildren();
+  order.forEach((j, i) => {
+    const li = h('li', {}, $('rule-order'));
+    h('span', {}, li).textContent = SHORT[j];
+    for (const [text, by, word] of [['▲', -1, 'earlier'], ['▼', 1, 'later']]) {
+      const b = h('button', { 'aria-label': `${SHORT[j]} ${word}`, title: `Move ${SHORT[j]} ${word}` }, li);
+      b.textContent = text;
+      b.disabled = i + by < 0 || i + by >= order.length;
+      b.onclick = () => {
+        const next = [...order];
+        [next[i], next[i + by]] = [next[i + by], next[i]];
+        setRules({ unfold_order: next });
+      };
+    }
+  });
+  $('rule-direct').replaceChildren();
+  for (let j = 0; j < SPINNER_JOINT; j++) {
+    const label = h('label', {}, $('rule-direct')), box = h('input', { type: 'checkbox' }, label);
+    box.checked = S.pose_rules.direct_joints.includes(j);
+    label.append(' ' + SHORT[j]);
+    box.onchange = () => setRules({ direct_joints: [0, 1, 2, 3].filter(k => k === j ? box.checked : S.pose_rules.direct_joints.includes(k)) });
+  }
+  $('rule-speed').value = S.pose_rules.speed;
+  $('rule-scan').value = S.pose_rules.scan_angle;
+}
+
+function renderPoses() {
+  const known = !!(S && S.poses), usable = known && !lost(), move = poseMove();
+  if (known) {
+    const now = JSON.stringify([S.poses, S.pose_rules]);
+    const typing = [$('rule-speed'), $('rule-scan')].includes(document.activeElement);
+    if (now !== posesDrawn && !typing) { drawPoses(); posesDrawn = now; }
+  }
+  const moving = !!move && S.pose_moves.some(m => m.status === 'moving');
+  $('pose-save').disabled = !usable || moving || S.calibrating !== null;
+  for (const b of document.querySelectorAll('.pose-go')) b.disabled = !usable || moving || S.homing;
+  let msg = poseReply;
+  if (move && moveKey(move) !== poseMoveSeen) {
+    msg = move.status === 'failed' ? { text: `${move.name}: ${move.reason}`, bad: true }
+      : { text: move.status === 'done' ? `At ${move.name}` : `Going to ${move.name}` };
+  }
+  if (S && !known) msg = { text: 'marty needs updating before it can save poses', bad: true };
+  $('pose-msg').textContent = msg ? msg.text : '';
+  $('pose-msg').className = 'small' + (msg && msg.bad ? ' bad' : '');
+}
+$('pose-save').onclick = async () => {
+  const name = $('pose-name').value.trim();
+  const exists = !!(S && S.poses && name in S.poses);
+  if (exists && !confirm(`Replace the pose "${name}" with where the arm is now?`)) return;
+  if (await posesApi('save', { name, replace: exists }, `Saved ${name}`)) $('pose-name').value = '';
+};
+$('pose-name').onkeydown = e => { if (e.key === 'Enter') $('pose-save').click(); };
+for (const [id, key] of [['rule-speed', 'speed'], ['rule-scan', 'scan_angle']]) {
+  $(id).onkeydown = e => { if (e.key === 'Enter') $(id).blur(); };
+  $(id).onchange = () => setRules({ [key]: $(id).value === '' ? null : Number($(id).value) });
+}
+$('rules-reset').onclick = () => { if (confirm('Put every move rule back to its default?')) posesApi('reset_rules', {}, 'Rules reset'); };
+
 // ---- RECORD tab -----------------------------------------------------------------------------
 // The page only steers: main.py holds the session, the recorder on the client machine
 // records through the env and reports its counts back in its hello status.
@@ -444,6 +544,7 @@ async function showTab(name) {
   $('controller-panel').hidden = name !== 'hud';
   $('speaker-panel').hidden = name !== 'hud';
   $('policy-panel').hidden = name !== 'hud';
+  $('poses-panel').hidden = name !== 'hud';
   if (name === 'hud') refreshVolume();
   $('record-panel').hidden = name !== 'record';
   $('run-panel').hidden = name !== 'run';

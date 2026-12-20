@@ -205,6 +205,24 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 .run-steps { display: flex; align-items: center; gap: 12px; }
 #steps { width: 5em; }
 #policy-panel { padding-top: 26px; }
+#poses-panel { padding-top: 26px; display: flex; flex-direction: column; gap: 10px; }
+.pose-save, .rule-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+#poses-panel input:not([type=checkbox]) { font: inherit; color: var(--white); background: var(--bg); border: 1px solid var(--line); padding: 5px 8px; }
+#poses-panel input:focus { outline: none; border-color: var(--cyan); box-shadow: var(--glow); }
+#pose-name { flex: 1; min-width: 160px; }
+#rule-speed, #rule-scan { width: 5em; }
+#pose-table { width: 100%; border-collapse: collapse; }
+#pose-table td { padding: 4px 8px 4px 0; }
+#pose-table td:nth-child(2) { font-size: 11px; white-space: pre-wrap; }
+#pose-table td:last-child { text-align: right; white-space: nowrap; }
+#pose-table button + button { margin-left: 6px; }
+.rule-row, .rule-row label { font-size: 12px; }
+.rule-name { color: var(--dim); font-size: 10px; letter-spacing: .15em; min-width: 9em; }
+#rule-order { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; padding: 0; list-style-position: inside; }
+#rule-order button { padding: 2px 6px; margin-left: 4px; }
+#rule-direct { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+#pose-msg { min-height: 1.4em; color: var(--green); }
+#pose-msg.bad { color: var(--amber); }
 #steps-msg { margin-top: 6px; }
 #steps-msg.saved { color: var(--green); }
 #steps-msg.bad { color: var(--amber); }
@@ -283,7 +301,7 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
   #camera-panel { order: 1; flex: none; aspect-ratio: 16 / 9; min-height: 0; }
   #prompt { order: 2; }
   #record-panel, #run-panel { order: 3; }
-  #gauges { order: 4; }
+  #gauges, #poses-panel { order: 4; }
   #arm-panel { order: 5; height: 340px; }
   #policy-panel, #speaker-panel { order: 6; }
   #controller-panel { order: 7; }
@@ -301,7 +319,7 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
   .padstat { font-size: 11px; }
   button { min-height: 40px; }
   #cam-lock, #bt-toggle, #stats-table .stats-edit { min-height: 30px; }
-  .field input, .field select, .phrases-cols textarea, #stats-table .stats-input { font-size: 16px; min-width: 0; }  /* under 16px iPhones zoom in */
+  .field input, .field select, #poses-panel input:not([type=checkbox]), .phrases-cols textarea, #stats-table .stats-input { font-size: 16px; min-width: 0; }  /* under 16px iPhones zoom in */
   .field input:not([type=number]), .field select { width: 100%; }
   #volume { height: 32px; }
   #gauges { grid-template-columns: repeat(3, 1fr); gap: 6px; }

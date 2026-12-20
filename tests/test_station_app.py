@@ -466,3 +466,33 @@ def test_volume_reads_and_sets_marty_speaker():
 def test_volume_says_when_marty_is_not_answering():
     _, client = app_with(FakeMarty(lambda cmd: {'ok': False, 'error': 'main.py not responding'}))
     assert client.get('/api/volume').status_code == 504
+
+
+# ---- poses --------------------------------------------------------------------------------------
+@pytest.mark.parametrize('action, body, cmd', [
+    ('save', {'name': 'forward'}, {'cmd': 'save_pose', 'name': 'forward', 'replace': False}),
+    ('save', {'name': 'forward', 'replace': True}, {'cmd': 'save_pose', 'name': 'forward', 'replace': True}),
+    ('delete', {'name': 'forward'}, {'cmd': 'delete_pose', 'name': 'forward'}),
+    ('rules', {'rules': {'speed': 0.3}}, {'cmd': 'set_rules', 'rules': {'speed': 0.3}}),
+    ('reset_rules', {}, {'cmd': 'reset_rules'})])
+def test_pose_changes_go_to_marty(action, body, cmd):
+    marty, client = app_with()
+    assert client.post(f'/api/poses/{action}', json=body).get_json() == {'ok': True}
+    assert marty.received == [cmd]
+
+
+def test_pose_go_goes_through_the_recorder():
+    went = []
+    marty, client = app_with(go_pose=went.append)
+    assert client.post('/api/poses/go', json={'name': 'forward'}).get_json() == {'ok': True}
+    assert went == ['forward'] and marty.received == []
+    assert client.post('/api/poses/go', json={}).status_code == 400
+    assert client.post('/api/poses/explode', json={}).status_code == 404
+
+
+def test_pose_go_is_refused_mid_demo():
+    def busy(name):
+        raise RuntimeError("a demo is in progress")
+    _, client = app_with(go_pose=busy)
+    r = client.post('/api/poses/go', json={'name': 'forward'})
+    assert r.status_code == 409 and 'demo' in r.get_json()['error']

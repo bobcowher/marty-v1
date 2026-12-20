@@ -518,3 +518,15 @@ def test_no_new_demo_starts_over_one_still_waiting_after_a_restart(rig):
     assert rec.mode == 'review'
     press(pad, rec, 'B')
     assert len(glob.glob(f"{tmp}/**/*.npz", recursive=True)) == 1
+
+
+def test_page_go_is_sent_once_on_the_next_tick_and_refused_mid_demo(rig):
+    env, pad, rec, _ = rig
+    env.request_pose = lambda name: env.calls.append(('pose', name))
+    rec.request_pose('forward')
+    rec.tick()
+    rec.tick()
+    assert [c for c in env.calls if c[0] == 'pose'] == [('pose', 'forward')]
+    start_demo(env, pad, rec)
+    with pytest.raises(RuntimeError):
+        rec.request_pose('forward')
