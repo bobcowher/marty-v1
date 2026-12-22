@@ -21,7 +21,7 @@ station = [
 ]
 
 # Agent tools (python -m marty_mcp), run where the agent's MCP client runs
-mcp = ["mcp>=2,<3"]
+mcp = ["mcp>=1.10,<3"]   # 1.x or 2.x: marty_mcp imports either
 
 [tool.setuptools]
 packages = ["marty_gym", "marty_client", "station", "vla_server", "marty_mcp"]

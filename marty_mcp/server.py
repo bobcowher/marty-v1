@@ -12,9 +12,14 @@ import urllib.error
 import urllib.request
 
 import anyio
-from mcp.server.mcpserver import Image, MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+
+try:  # mcp 2.x
+    from mcp.server.mcpserver import Image, MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+except ImportError:  # mcp 1.x, where MCPServer was FastMCP: works in envs that keep mcp<2 for other tools
+    from mcp.server.fastmcp import FastMCP as MCPServer, Image
+    from mcp.server.fastmcp.exceptions import ToolError
 
 JOINT_NAMES = ['base', 'shoulder', 'elbow', 'wrist tilt', 'wrist rotate']
 HTTP_TIMEOUT_S = 5.0   # the station answers at once; /api/frame?after= waits up to 2 s

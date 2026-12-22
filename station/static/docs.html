@@ -59,10 +59,13 @@ on the RUN tab for one task.</p>
 
 <h3>1. Install it where the agent runs</h3>
 <p>The server runs on the same machine as your MCP client, not on lab or marty. You need Python 3.10 or newer and a
-checkout of the marty-v1 repo, on a branch that has <code>marty_mcp/</code>:</p>
+checkout of the marty-v1 repo that has a <code>marty_mcp/</code> folder (branch <code>agent-tools</code> until it's
+merged into <code>main</code>). Any Python environment works, base included: the server runs on the <code>mcp</code>
+package's 1.x or 2.x, so it uses whichever the environment already has and won't upgrade it under your other MCP servers.</p>
 <pre>cd marty-v1
 pip install -e '.[mcp]'
 python -m marty_mcp --help      # checks the install</pre>
+<p>If <code>--help</code> says "No module named marty_mcp", the checkout is on a branch without it.</p>
 
 <h3>2. Register it with your client</h3>
 <p>The command is always the Python you installed into, running <code>-m marty_mcp</code>. Use its full path

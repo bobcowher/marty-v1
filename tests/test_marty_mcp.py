@@ -8,7 +8,11 @@ import anyio
 import pytest
 
 pytest.importorskip('mcp')
-from mcp import Client
+try:
+    from mcp import Client  # mcp 2.x
+except ImportError:
+    Client = None
+pytestmark = pytest.mark.skipif(Client is None, reason="mcp 1.x: see test_marty_mcp_v1.py")
 
 from camera.client import Frame
 from marty_mcp import server as tools
