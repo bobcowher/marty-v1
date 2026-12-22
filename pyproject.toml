@@ -20,8 +20,11 @@ station = [
     "marty-v1-data @ git+https://github.com/bobcowher/marty-v1-data@d995d67",
 ]
 
+# Claude's tools (python -m marty_mcp), run where Claude Code runs
+mcp = ["mcp>=2,<3"]
+
 [tool.setuptools]
-packages = ["marty_gym", "marty_client", "station", "vla_server"]
+packages = ["marty_gym", "marty_client", "station", "vla_server", "marty_mcp"]
 
 [tool.setuptools.package-data]
 station = ["static/*"]

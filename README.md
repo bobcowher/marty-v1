@@ -74,6 +74,7 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
   - `controller.py` — 8BitDo joystick mapping with deadzone and scaling
   - `calibration.py` — set one joint's zero, and its spoken prompts
   - `dashboard_link.py` — state out (5557), commands in (5558): calibration, sessions, Bluetooth
+  - `poses.py` — saved poses, the rules for moving to one, and the move itself
   - `bluetooth.py`, `bt_worker.py` — pad pairing via bluetoothctl, on worker threads so the loop never waits
 - `voice/` — robot voice, on marty: `serve.py` waits for the wake word ("marty") on the webcam's mic, takes a spoken command, and speaks what `main.py` publishes; `link.py` is `main.py`'s publishing side
   - `control_link.py` — clients (envs, recorders) on PULL 5560: actions held 100 ms, one controller, the robot's pad wins
@@ -81,6 +82,7 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
 - `marty_client/` — the interface layer: `Marty`, one connection to the robot (state, actions, commands, one camera stream). The env, the station and a deployment runtime all use it
 - `marty_gym/` — `MartyEnv`, a Gym env on `Marty`, plus the wire protocol and pad mapping it shares with main.py
 - `station/` — the web app, run where demos are collected (`./station.sh`, http://localhost:8090): the HUD, this machine's pad driving the arm, and the demo recorder. Talks to marty over the network; marty runs no web server
+- `marty_mcp/` — Claude's tools: see the workspace through the wrist camera and go to saved poses (see Poses)
 - `pyproject.toml` — pip-installs `marty_gym`, `marty_client` and `station` (`pip install -e '.[station]'` for the station's extras)
 - `tools/` — run by hand from the repo root, e.g. `python -m tools.encoder_check`
   - `check_home.py` — `deploy.sh` runs it to refuse a flash unless the arm is at home
@@ -208,6 +210,21 @@ The page (`station/static/`: `index.html`, `hud.css`, `hud.js`) gets that state 
 - **LINK LOST** greys the screen when no state has arrived for 2 s.
 
 Prompts are printed to the journal (`journalctl --user-unit marty -f`) and spoken through the voice client (below).
+
+### Poses
+
+On the station's CONFIGURATION tab, jog the arm somewhere, name it and SAVE CURRENT POSE; GO takes it back there. Poses and rules are kept on marty in `poses.json` (not in git). The gripper isn't part of a pose, and pose moves never touch it.
+
+If only the MOVE DIRECTLY joints differ, the arm goes straight to the pose. Otherwise it folds to home, then unfolds one joint at a time in UNFOLD ORDER. Nothing checks for obstacles: the rules only say what order the joints go in, so try a new pose or order at a low SPEED first. Homing has its own fixed order and isn't affected.
+
+Marty says "Moving" a second before it goes. Moving the robot's pad, HOME, any client driving the arm, a blocked joint or the asking client going quiet all stop it. The spoken "stop" does not: it only ends policy runs.
+
+**Claude's tools.** `marty_mcp` is an MCP server with `look`, `look_from`, `scan` (the pose with the base turned SCAN ANGLE either way), `list_poses` and `go_home`. It can't jog joints or save poses. On the machine running Claude Code:
+
+```bash
+pip install -e '.[mcp]'
+claude mcp add marty -- "$(which python)" -m marty_mcp    # --robot marty.local if no station is running on lab
+```
 
 ### Camera
 

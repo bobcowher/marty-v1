@@ -3,6 +3,7 @@ CLAUDE.md
 *.log
 
 calibration.json
+poses.json*
 docs/superpowers/
 
 gripper.json

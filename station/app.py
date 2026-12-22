@@ -27,7 +27,7 @@ NOT_RESPONDING = 'main.py not responding'
 def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0,
                stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []},
                rename=None, get_phrases=None, set_phrases=None, vla=None, set_mode=None, home=None,
-               pad_update=None):
+               pad_update=None, go_pose=None):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
     stats(): the dataset summary (marty_v1_data.Dataset.summary of the recording root).
     rename(task, description): relabel a task folder's demos (Dataset.rename_task);
@@ -39,6 +39,7 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     vla(msg): one request to the VLA server on lab, its reply (vla_server.cli.request).
     set_mode('record' | 'run'): the recorder's mode; raises RuntimeError mid-demo.
     home(): send the arm home, as the pad's Back does; raises RuntimeError mid-demo.
+    go_pose(name): send the arm to a saved pose; raises RuntimeError mid-demo.
     pad_update(msg, host): one update from the page's pad (station.browser_pad.BrowserPad.update)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
@@ -192,6 +193,30 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         try:
             if home:
                 home()
+        except RuntimeError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 409
+        return jsonify({'ok': True})
+
+    # Saved poses and the rules for moving to them live on marty (core/poses.py), which checks
+    # them; they come back in its state. GO goes through the recorder, like HOME: a move needs
+    # a client that keeps sending hellos.
+    @app.post('/api/poses/<action>')
+    def poses(action):
+        body = request.get_json(silent=True) or {}
+        if action == 'save':
+            return send({'cmd': 'save_pose', 'name': body.get('name'), 'replace': body.get('replace') is True})
+        if action == 'delete':
+            return send({'cmd': 'delete_pose', 'name': body.get('name')})
+        if action == 'rules':
+            return send({'cmd': 'set_rules', 'rules': body.get('rules')})
+        if action == 'reset_rules':
+            return send({'cmd': 'reset_rules'})
+        if action != 'go':
+            abort(404)
+        if go_pose is None or not isinstance(body.get('name'), str):
+            return jsonify({'ok': False, 'error': 'which pose?'}), 400
+        try:
+            go_pose(body['name'])
         except RuntimeError as e:
             return jsonify({'ok': False, 'error': str(e)}), 409
         return jsonify({'ok': True})

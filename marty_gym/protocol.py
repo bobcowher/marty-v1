@@ -9,6 +9,8 @@ COMMAND_PORT (REP). Clients PUSH messages to CONTROL_PORT (main.py PULLs):
     hello    heartbeat, optional "status" dict that main.py republishes verbatim
     session  "command": one of SESSION_COMMANDS, same as from the dashboard
     home     ask main.py to home the arm
+    pose     ask main.py to go to the saved pose "name", its base turned by "base_offset" degrees
+             (optional). The outcome is in state's "pose_moves", under this client and seq
 """
 import math
 import re
@@ -22,7 +24,8 @@ CONTROL_PORT = 5560
 INBOX_PORT = 5570    # on lab: the VLA server's command inbox (vla_server), REQ/REP JSON
 N_ACTIONS = 6
 SESSION_COMMANDS = ('start', 'done', 'held', 'keep', 'discard', 'fumble')
-KINDS = ('action', 'hello', 'session', 'home')
+KINDS = ('action', 'hello', 'session', 'home', 'pose')
+MAX_BASE_OFFSET_DEG = 60.0
 
 
 def _msg(client, seq, kind, **fields):
@@ -46,6 +49,10 @@ def home_msg(client, seq):
     return _msg(client, seq, 'home')
 
 
+def pose_msg(client, seq, name, base_offset=0.0):
+    return _msg(client, seq, 'pose', name=name, base_offset=float(base_offset))
+
+
 def parse(msg):
     """msg unchanged if it is a valid client message; ValueError saying why not."""
     if not isinstance(msg, dict):
@@ -67,6 +74,13 @@ def parse(msg):
     elif kind == 'session':
         if msg.get('command') not in SESSION_COMMANDS:
             raise ValueError(f"unknown session command {msg.get('command')!r}")
+    elif kind == 'pose':
+        offset = msg.get('base_offset', 0.0)
+        if not isinstance(msg.get('name'), str) or type(msg.get('seq')) is not int:
+            raise ValueError("pose needs a name and a seq")
+        if (not isinstance(offset, (int, float)) or isinstance(offset, bool)
+                or not abs(offset) <= MAX_BASE_OFFSET_DEG):  # False for NaN too
+            raise ValueError(f"base_offset is at most {MAX_BASE_OFFSET_DEG:.0f} degrees either way, got {offset!r}")
     elif kind == 'hello':
         if msg.get('status') is not None and not isinstance(msg['status'], dict):
             raise ValueError("hello status must be an object")
