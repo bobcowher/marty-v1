@@ -29,6 +29,7 @@ POLL_S = 0.1
 POSE_ANSWER_S = 3.0    # the station sends a GO on its next tick, and marty lists it at once
 POSE_TIMEOUT_S = 120.0
 HOME_TIMEOUT_S = 90.0
+LOAD_TIMEOUT_S = 120.0  # a checkpoint loads in about a second; a cold disk is slower
 MAX_WAIT_S = 120.0     # run_status(wait_s) cap: an MCP call shouldn't hang for minutes
 RUNNING = ('running', 'homing')
 
@@ -37,7 +38,8 @@ see what is physically in front of them instead of asking them to describe it. l
 there; look_from() and scan() move the arm, which their hands or a half-built project may be next to, so move \
 only when another view would help. Frames are 640x360 with focus fixed at far: say when something is too small \
 or blurred to read rather than guessing. run_task() hands the arm to a learned policy for one task; follow it with \
-run_status(wait_s=...) and stop_run() if it goes wrong. Full docs: the station's /docs page."""
+run_status(wait_s=...) and stop_run() if it goes wrong; list_models() and load_model() switch the policy \
+between runs. Full docs: the station's /docs page."""
 
 LOOKS = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 MOVES = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
@@ -50,6 +52,7 @@ RUN_ERRORS = {  # lab's refusals, as the agent should hear them
     'empty command': "Say what the task is.",
     'lab not answering': "The VLA server on lab isn't answering. Is marty-vla running?",
     'no lab configured': "This station has no VLA server configured.",
+    'no such checkpoint': "Lab has no such checkpoint. list_models() shows what it has.",
 }
 
 
@@ -193,6 +196,18 @@ class Station:
         return reply
 
 
+def pick_checkpoint(checkpoints, model):
+    """The checkpoint `model` names: its file name (with or without .pth) or full path."""
+    want = model.strip()
+    found = [c for c in checkpoints if want in (c['path'], c['name'], c['name'].removesuffix('.pth'))]
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise ToolError(f"{model!r} matches {len(found)} checkpoints: give the full path, one of "
+                        + ', '.join(c['path'] for c in found))
+    raise ToolError(f"Lab has no checkpoint {model!r}. list_models() shows what it has.")
+
+
 def where(state):
     angles = ', '.join(f"{n} {'unknown' if a is None else f'{a:.0f}'}"
                        for n, a in zip(JOINT_NAMES, state.get('joint_pos') or []))
@@ -304,6 +319,42 @@ def build(station='http://lab.local:8090', fetch=None):
         return "Stopped. The arm stays where the policy left it. " + describe_run(status)
     stop_run_ = tool(stop_run_body)
 
+    def checkpoints(st):
+        reply = st.lab('GET', 'checkpoints')
+        if not reply.get('ok'):
+            raise ToolError(RUN_ERRORS.get(reply.get('error'), f"Lab: {reply.get('error')}"))
+        return reply
+
+    def list_models_body(st):
+        reply = checkpoints(st)
+        if not reply['checkpoints']:
+            return "Lab has no checkpoints."
+        lines = [f"{c['name']}{'  <- loaded' if c['path'] == reply['loaded'] else ''}  "
+                 f"({time.strftime('%Y-%m-%d %H:%M', time.localtime(c['modified']))}, {c['size'] / 1e6:.0f} MB)"
+                 for c in reply['checkpoints']]
+        return '\n'.join(["Lab's checkpoints, newest first:", *lines])
+    list_models_ = tool(list_models_body)
+
+    def load_model_body(st, model):
+        chosen = pick_checkpoint(checkpoints(st)['checkpoints'], model)
+        reply = st.lab('POST', 'load', {'path': chosen['path']})
+        if not reply.get('ok'):
+            raise ToolError(RUN_ERRORS.get(reply.get('error'), f"Lab refused the load: {reply.get('error')}"))
+        deadline = time.monotonic() + LOAD_TIMEOUT_S
+        status = st.run_status()
+        while status['model'].get('loading') and time.monotonic() < deadline:
+            st.sleep(0.25)
+            status = st.run_status()
+        model_now = status['model']
+        if model_now.get('loading'):
+            raise ToolError(f"{chosen['name']} is still loading after {LOAD_TIMEOUT_S:.0f} s. run_status() shows when it's done.")
+        if model_now.get('path') != chosen['path']:
+            kept = (model_now.get('path') or 'nothing').rsplit('/', 1)[-1]
+            raise ToolError(f"{chosen['name']} didn't load: {model_now.get('error') or 'unknown error'}. Loaded now: {kept}.")
+        return (f"Loaded {chosen['name']}. Every run from now on uses it, whoever starts it "
+                f"(it predicts {model_now.get('chunk_size')} steps; {status.get('execute_steps')} run per plan).")
+    load_model_ = tool(load_model_body)
+
     @server.tool(annotations=LOOKS, structured_output=False)
     async def look():
         """See what marty's wrist camera sees right now. Moves nothing."""
@@ -340,6 +391,18 @@ def build(station='http://lab.local:8090', fetch=None):
         """How the current or last run is going, with a picture. wait_s (up to 120) first waits for a
         running task to end, so you needn't poll. Moves nothing."""
         return await run_status_(wait_s, picture)
+
+    @server.tool(annotations=LOOKS, structured_output=False)
+    async def list_models():
+        """The policy checkpoints on lab, newest first, and which one is loaded. Moves nothing."""
+        return await list_models_()
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False),
+                 structured_output=False)
+    async def load_model(model: str):
+        """Load a checkpoint on lab (its name from list_models, e.g. "marty-v1-vla-27") and wait until it's
+        ready. Refused during a run. Every later run uses it, including ones started on the station. Moves nothing."""
+        return await load_model_(model)
 
     @server.tool(annotations=MOVES, structured_output=False)
     async def stop_run():

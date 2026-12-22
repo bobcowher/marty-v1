@@ -32,9 +32,9 @@ policy and follow it to the end. It works with any MCP client that can start a l
 Claude Desktop, Cursor, VS Code and others. Everything goes through this station's web API, so the only thing it
 needs to reach is this page's address.</p>
 
-<p>The agent gets no joint control. It can't jog joints, save poses or load models. It can go to the poses saved on
-this station's CONFIGURATION tab (plus a scan's turn of the base), and it can hand the arm to whichever policy is loaded
-on the RUN tab for one task.</p>
+<p>The agent gets no joint control. It can't jog joints or save poses. It can go to the poses saved on this station's
+CONFIGURATION tab (plus a scan's turn of the base), switch which policy checkpoint lab has loaded, and hand the arm to
+that policy for one task.</p>
 
 <h2 id="tools">Tools</h2>
 <table>
@@ -51,6 +51,12 @@ on the RUN tab for one task.</p>
     <code>picture</code> (bool, default true)</td><td>no</td><td>How the current or last run is going: lab's state, the
     model, the run's task and time so far, and the last run's result and step count, plus a picture. With
     <code>wait_s</code> it first waits that long for a running task to end.</td></tr>
+  <tr><td><code>list_models</code></td><td>none</td><td>no</td><td>The checkpoints on lab, newest first, with their dates
+    and which one is loaded.</td></tr>
+  <tr><td><code>load_model</code></td><td><code>model</code> (string: a name from <code>list_models</code>, with or
+    without <code>.pth</code>, or a full path)</td><td>no</td><td>Loads that checkpoint on lab and waits until it's ready.
+    Refused during a run. It's the same switch as the RUN tab's, so <b>every later run uses it</b>, including runs started
+    on the station or by voice.</td></tr>
   <tr><td><code>stop_run</code></td><td>none</td><td>stops it</td><td>Stops the running task. The arm stops where it is
     and does <b>not</b> go home.</td></tr>
 </table>
@@ -102,7 +108,7 @@ different address, add <code>--station &lt;that address&gt;</code> to the comman
     then <code>systemctl --user status marty-camera</code>.</td></tr>
   <tr><td>Marty's software doesn't know poses yet: it needs deploying.</td><td>marty runs older software. Deploy a branch that has poses.</td></tr>
   <tr><td>No poses saved yet.</td><td>Save one: jog the arm with the pad, then name it and SAVE CURRENT POSE on CONFIGURATION.</td></tr>
-  <tr><td>No model is loaded on lab.</td><td>Load a checkpoint on the RUN tab. <code>run_task</code> uses whatever is loaded there.</td></tr>
+  <tr><td>No model is loaded on lab.</td><td>Load one with <code>load_model</code> or on the RUN tab. <code>run_task</code> uses whatever is loaded.</td></tr>
   <tr><td>The station doesn't know … : it needs deploying.</td><td>The station on lab runs older software than the tools:
     <code>./deploy_station.sh &lt;branch&gt;</code>.</td></tr>
 </table>
@@ -128,6 +134,9 @@ your home network only.</p>
   <tr><td><code>POST /api/vla/run</code> <code>{text, source}</code></td><td>Starts a run on lab's policy.</td></tr>
   <tr><td><code>GET /api/vla/status</code></td><td>Lab's state (loading, idle, running, homing), model, current and last run.</td></tr>
   <tr><td><code>POST /api/vla/stop</code></td><td>Ends the running task where the arm is.</td></tr>
+  <tr><td><code>GET /api/vla/checkpoints</code></td><td><code>{checkpoints: [{name, path, size, modified}], loaded}</code>, newest first.</td></tr>
+  <tr><td><code>POST /api/vla/load</code> <code>{path}</code></td><td>Starts loading a checkpoint; <code>/api/vla/status</code>'s
+    <code>model.loading</code> clears when it's done, and <code>model.error</code> says why if it failed.</td></tr>
 </table>
 
 <h2 id="safety">Safety</h2>
@@ -164,6 +173,8 @@ your home network only.</p>
     <code>timeout</code> means the policy never said it was done. If the pictures show it going wrong, call
     <code>stop_run</code>.</li>
   <li>A run homes the arm when it ends, which opens the gripper.</li>
+  <li>To compare checkpoints: <code>list_models</code>, <code>load_model</code>, then the same task the same way for each.
+    Loading changes the policy for everyone, so say which one you left loaded when you're done.</li>
   <li>An error is the arm's own report of what's wrong. Pass it to the user rather than retrying a move again and again.</li>
 </ul>
 

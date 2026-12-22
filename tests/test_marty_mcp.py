@@ -32,6 +32,10 @@ class Bench:
         self.reason = lambda name, offset: None
         self.hold = False
         self.lab = {'state': 'idle', 'run': None, 'last': None}
+        self.model = {'path': '/models/pick.pth', 'loading': None, 'error': None, 'chunk_size': 16}
+        self.ckpts = [{'name': n, 'path': f'{d}/{n}', 'size': 54_700_000, 'modified': 1797890000.0 - i}
+                      for i, (d, n) in enumerate([('/models', 'stack.pth'), ('/models', 'pick.pth'),
+                                                  ('/old', 'pick.pth'), ('/models', 'broken.pth')])]
         self.lab_asked = []
         self.publish()
         self.app = create_app(self.marty, go_pose=self.go_pose, pose_progress=self.progress,
@@ -71,8 +75,21 @@ class Bench:
         if msg['kind'] == 'stop':
             self.end('stopped')
             return {'ok': True}
-        return {'ok': True, 'marty': 'up', 'execute_steps': 10,
-                'model': {'path': '/models/pick.pth', 'loading': None, 'error': None}, **self.lab}
+        if msg['kind'] == 'checkpoints':
+            return {'ok': True, 'checkpoints': self.ckpts, 'loaded': self.model['path']}
+        if msg['kind'] == 'load':
+            if self.lab['run']:
+                return {'ok': False, 'error': 'busy'}
+            self.model['loading'] = msg['path']
+            threading.Timer(0.3, self.loaded, [msg['path']]).start()
+            return {'ok': True}
+        return {'ok': True, 'marty': 'up', 'execute_steps': 10, 'model': dict(self.model), **self.lab}
+
+    def loaded(self, path):
+        if path.endswith('broken.pth'):
+            self.model.update(loading=None, error='broken.pth: RuntimeError: bad weights')
+        else:
+            self.model.update(path=path, loading=None, error=None)
 
     def end(self, result):
         run = self.lab['run']
@@ -199,7 +216,37 @@ def test_the_tools_are_these(bench):
         async with Client(tools.build(fetch=bench.fetch)) as client:
             return {t.name for t in (await client.list_tools()).tools}
     assert anyio.run(go) == {'look', 'look_from', 'scan', 'list_poses', 'go_home',
-                             'run_task', 'run_status', 'stop_run'}
+                             'run_task', 'run_status', 'stop_run', 'list_models', 'load_model'}
+
+
+def test_list_models_marks_the_loaded_one(bench):
+    r = text(call(bench, 'list_models'))
+    assert r.index('stack.pth') < r.index('pick.pth  <- loaded') and '55 MB' in r
+
+
+def test_load_model_waits_until_it_is_loaded(bench):
+    r = call(bench, 'load_model', model='stack')
+    assert not r.is_error and 'Loaded stack.pth' in text(r) and '16 steps' in text(r)
+    assert {'kind': 'load', 'path': '/models/stack.pth'} in bench.lab_asked
+    assert bench.model['path'] == '/models/stack.pth'
+
+
+def test_load_model_needs_a_name_lab_has_and_one_that_is_unique(bench):
+    assert 'no checkpoint' in text(call(bench, 'load_model', model='nope'))
+    r = text(call(bench, 'load_model', model='pick.pth'))
+    assert 'matches 2' in r and '/old/pick.pth' in r
+    assert not call(bench, 'load_model', model='/old/pick.pth').is_error
+
+
+def test_a_failed_load_says_why_and_what_is_still_loaded(bench):
+    r = call(bench, 'load_model', model='broken')
+    assert r.is_error and 'bad weights' in text(r) and 'Loaded now: pick.pth' in text(r)
+
+
+def test_load_model_is_refused_mid_run(bench):
+    call(bench, 'run_task', task='pick up the cube')
+    r = call(bench, 'load_model', model='stack')
+    assert r.is_error and 'already going' in text(r)
 
 
 def test_the_station_docs_page_lists_every_tool(bench):
