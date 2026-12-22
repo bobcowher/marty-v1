@@ -1,9 +1,9 @@
-"""Claude's eyes at the bench: marty's wrist camera and saved poses as MCP tools, over stdio.
+"""Marty as MCP tools, over stdio: see the bench through the wrist camera, go to saved poses,
+and run a task on the VLA policy and follow it. Works with any MCP client, e.g.
 
-    claude mcp add marty -- /path/to/env/bin/python -m marty_mcp [--robot lab.local]
+    claude mcp add marty -- /path/to/env/bin/python -m marty_mcp [--station http://lab.local:8090]
 
-It talks to the station's relay on lab by default, so marty's WiFi still carries one camera
-stream; --robot marty.local goes straight to marty when no station is running.
+Everything goes through the station's web API, so the only port it needs is the station's.
 """
 import argparse
 
@@ -12,8 +12,8 @@ from marty_mcp.server import build
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument('--robot', default='lab.local', help="the station's relay, or marty itself")
-    build(p.parse_args().robot).run('stdio')
+    p.add_argument('--station', default='http://lab.local:8090', help="the station's address")
+    build(p.parse_args().station).run('stdio')
 
 
 if __name__ == '__main__':

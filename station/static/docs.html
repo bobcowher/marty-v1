@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MARTY · Docs: connecting an agent</title>
+<style>
+  :root { --bg: #05090d; --panel: #071219; --line: #1d4a57; --dim: #3f8fa3; --cyan: #7fe7ff;
+          --white: #e9fbff; --amber: #ffd23f; }
+  body { margin: 0 auto; max-width: 860px; padding: 24px 20px 60px; background: var(--bg); color: #cfeff7;
+         font: 16px/1.55 system-ui, sans-serif; }
+  h1, h2, h3 { color: var(--white); font-family: ui-monospace, "DejaVu Sans Mono", monospace; letter-spacing: .06em; }
+  h1 { font-size: 22px; } h2 { font-size: 17px; margin-top: 2.2em; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+  h3 { font-size: 15px; }
+  a { color: var(--cyan); }
+  code, pre { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 14px; color: var(--white); }
+  pre { background: var(--panel); border: 1px solid var(--line); padding: 10px 12px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; }
+  .note { border-left: 3px solid var(--amber); padding: 4px 12px; }
+  .dim { color: var(--dim); }
+</style>
+</head>
+<body>
+<p class="dim"><a href="/">← station</a></p>
+<h1>Connecting an agent to marty</h1>
+
+<p>marty ships an <a href="https://modelcontextprotocol.io">MCP</a> server, <code>marty_mcp</code>, so an AI agent
+can see the bench through marty's wrist camera, move the arm to poses you've saved, and run a task on the learned
+policy and follow it to the end. It works with any MCP client that can start a local (stdio) server: Claude Code,
+Claude Desktop, Cursor, VS Code and others. Everything goes through this station's web API, so the only thing it
+needs to reach is this page's address.</p>
+
+<p>The agent gets no joint control. It can't jog joints, save poses or load models. It can go to the poses saved on
+this station's CONFIGURATION tab (plus a scan's turn of the base), and it can hand the arm to whichever policy is loaded
+on the RUN tab for one task.</p>
+
+<h2 id="tools">Tools</h2>
+<table>
+  <tr><th>Tool</th><th>Arguments</th><th>Moves the arm?</th><th>What it does</th></tr>
+  <tr><td><code>look</code></td><td>none</td><td>no</td><td>One picture from the wrist camera as it is now, with the joint angles.</td></tr>
+  <tr><td><code>list_poses</code></td><td>none</td><td>no</td><td>The saved poses with their joint angles, the scan angle, and where the arm is now.</td></tr>
+  <tr><td><code>look_from</code></td><td><code>pose</code> (string)</td><td>yes</td><td>Goes to a saved pose, waits for the arm to settle, then takes a picture.</td></tr>
+  <tr><td><code>scan</code></td><td><code>pose</code> (string)</td><td>yes</td><td>Three pictures from a saved pose: the base turned SCAN ANGLE to one side, straight on, and to the other side.</td></tr>
+  <tr><td><code>go_home</code></td><td>none</td><td>yes</td><td>Folds the arm to home. <b>This opens the gripper</b> and drops anything it holds.</td></tr>
+  <tr><td><code>run_task</code></td><td><code>task</code> (string, plain words)</td><td>yes</td><td>Starts the loaded policy on
+    the task, the same as RUN on the RUN tab, and returns at once. The policy drives until it finishes or times out,
+    then homes the arm.</td></tr>
+  <tr><td><code>run_status</code></td><td><code>wait_s</code> (number, default 0, up to 120),
+    <code>picture</code> (bool, default true)</td><td>no</td><td>How the current or last run is going: lab's state, the
+    model, the run's task and time so far, and the last run's result and step count, plus a picture. With
+    <code>wait_s</code> it first waits that long for a running task to end.</td></tr>
+  <tr><td><code>stop_run</code></td><td>none</td><td>stops it</td><td>Stops the running task. The arm stops where it is
+    and does <b>not</b> go home.</td></tr>
+</table>
+
+<h2 id="setup">Setup (for people)</h2>
+
+<h3>1. Install it where the agent runs</h3>
+<p>The server runs on the same machine as your MCP client, not on lab or marty. You need Python 3.10 or newer and a
+checkout of the marty-v1 repo, on a branch that has <code>marty_mcp/</code>:</p>
+<pre>cd marty-v1
+pip install -e '.[mcp]'
+python -m marty_mcp --help      # checks the install</pre>
+
+<h3>2. Register it with your client</h3>
+<p>The command is always the Python you installed into, running <code>-m marty_mcp</code>. Use its full path
+(<code>which python</code> inside the env), because clients don't activate conda envs.</p>
+
+<p><b>Claude Code:</b></p>
+<pre>claude mcp add marty -- "$(which python)" -m marty_mcp</pre>
+
+<p><b>Clients configured with a JSON file</b> (Claude Desktop, Cursor and most others use this shape; check your client's docs for
+where the file goes):</p>
+<pre>{
+  "mcpServers": {
+    "marty": {
+      "command": "/path/to/env/bin/python",
+      "args": ["-m", "marty_mcp"]
+    }
+  }
+}</pre>
+
+<h3>3. Point it at the station</h3>
+<p>By default the server talks to <code>http://lab.local:8090</code>, this station on lab. If you open this page at a
+different address, add <code>--station &lt;that address&gt;</code> to the command or args, e.g.
+<code>--station http://192.168.1.20:8090</code>.</p>
+
+<h3>4. Check it</h3>
+<p>Ask the agent to call <code>list_poses</code>. It moves nothing, so it's always safe. If it fails:</p>
+<table>
+  <tr><th>Error</th><th>Fix</th></tr>
+  <tr><td>Can't reach the station at …</td><td>The agent's machine can't open this page. Check the address, and that
+    marty-station is running on lab.</td></tr>
+  <tr><td>No state from marty. Is it on, and is the station connected to it?</td><td>The station is up but marty isn't:
+    this page shows LINK LOST. Check marty is on.</td></tr>
+  <tr><td>No pictures from marty's camera. Is marty-camera running?</td><td>The camera service on marty is down: <code>ssh marty</code>,
+    then <code>systemctl --user status marty-camera</code>.</td></tr>
+  <tr><td>Marty's software doesn't know poses yet: it needs deploying.</td><td>marty runs older software. Deploy a branch that has poses.</td></tr>
+  <tr><td>No poses saved yet.</td><td>Save one: jog the arm with the pad, then name it and SAVE CURRENT POSE on CONFIGURATION.</td></tr>
+  <tr><td>No model is loaded on lab.</td><td>Load a checkpoint on the RUN tab. <code>run_task</code> uses whatever is loaded there.</td></tr>
+  <tr><td>The station doesn't know … : it needs deploying.</td><td>The station on lab runs older software than the tools:
+    <code>./deploy_station.sh &lt;branch&gt;</code>.</td></tr>
+</table>
+
+<h2 id="network">Network</h2>
+<p>The MCP server only makes HTTP requests to this station, on port 8090: the same port and API as this page. Nothing
+else needs opening. Each tool call makes its own requests, so an idle server costs nothing.</p>
+<p class="note">The station has no login. Anyone who can open this page can move the arm, so keep port 8090 open to
+your home network only.</p>
+
+<h3>The HTTP API the tools use</h3>
+<table>
+  <tr><th>Request</th><th>What it does</th></tr>
+  <tr><td><code>GET /api/state</code></td><td>marty's state as JSON: <code>joint_pos</code>, <code>poses</code>,
+    <code>pose_rules</code>, <code>homing</code>, <code>homes_completed</code>, <code>t</code> (marty's clock), <code>age_s</code>.</td></tr>
+  <tr><td><code>GET /api/frame[?after=T]</code></td><td>The newest picture as one JPEG. <code>after</code> waits up to 2 s for
+    one taken at or after T on marty's clock. Headers: <code>X-Frame-T</code>, <code>X-Frame-Age-S</code>.</td></tr>
+  <tr><td><code>POST /api/poses/go</code> <code>{name, base_offset}</code></td><td>Go to a saved pose; replies with an
+    <code>id</code>. <code>base_offset</code> is −60 to 60 degrees.</td></tr>
+  <tr><td><code>GET /api/poses/move/&lt;id&gt;</code></td><td><code>{status, reason, t}</code>: status is waiting, moving, done or failed.</td></tr>
+  <tr><td><code>POST /api/poses/stop</code></td><td>Stops any pose move now.</td></tr>
+  <tr><td><code>POST /api/home</code></td><td>Homes the arm; replies with <code>homes_completed</code> before this one.</td></tr>
+  <tr><td><code>POST /api/vla/run</code> <code>{text, source}</code></td><td>Starts a run on lab's policy.</td></tr>
+  <tr><td><code>GET /api/vla/status</code></td><td>Lab's state (loading, idle, running, homing), model, current and last run.</td></tr>
+  <tr><td><code>POST /api/vla/stop</code></td><td>Ends the running task where the arm is.</td></tr>
+</table>
+
+<h2 id="safety">Safety</h2>
+<ul>
+  <li>Marty says "Moving" a second before a pose move starts.</li>
+  <li>Moving marty's pad, pressing HOME, any client driving the arm, or a blocked joint stops a pose move. So does the
+    agent cancelling its tool call. If the agent's MCP server dies mid-move, the station finishes the move to the saved
+    pose.</li>
+  <li>A task run moves the arm freely, wherever the policy decides. Moving marty's pad overrides it while the stick
+    is held; HOME (the page's button or the pad's BACK) ends it, and so does <code>stop_run</code>. Watch the first runs an agent starts.</li>
+  <li>The spoken "stop" does <b>not</b> stop a pose move. It only ends policy runs.</li>
+  <li>Nothing checks for obstacles. Try a new pose at a low SPEED on CONFIGURATION before an agent uses it.</li>
+  <li>Moves (<code>look_from</code>, <code>scan</code>, <code>go_home</code>) run one at a time. Looking and checking on a
+    run never wait behind a move.</li>
+</ul>
+
+<h2 id="agents">For agents</h2>
+<p>If you're an AI agent and these tools are connected:</p>
+<ul>
+  <li>Marty is a robot arm on the user's workbench, with a camera on its wrist. Use it to see what's physically in front
+    of them instead of asking them to describe it.</li>
+  <li>Start with <code>look</code>: it moves nothing. <code>look_from</code>, <code>scan</code> and <code>go_home</code>
+    move the arm, and the user's hands or a half-built project may be right beside it. Move only when another view would
+    actually help.</li>
+  <li>Call <code>list_poses</code> for the exact pose names. You can't create poses: ask the user to save one on the
+    station's CONFIGURATION tab.</li>
+  <li>Don't call <code>go_home</code> while the gripper is holding something the user still wants held: it opens.</li>
+  <li>Pictures are 640x360, with focus fixed at far. If something is too small or blurred to read, say so instead of
+    guessing.</li>
+  <li>Each caption says how old the picture is and gives the joint angles in degrees: base, shoulder, elbow, wrist tilt,
+    wrist rotate.</li>
+  <li>To test a task: <code>look</code> to see the scene, <code>run_task</code>, then <code>run_status(wait_s=60)</code>
+    until lab is idle again, and judge the result from the last run's result and a final <code>look</code>.
+    <code>timeout</code> means the policy never said it was done. If the pictures show it going wrong, call
+    <code>stop_run</code>.</li>
+  <li>A run homes the arm when it ends, which opens the gripper.</li>
+  <li>An error is the arm's own report of what's wrong. Pass it to the user rather than retrying a move again and again.</li>
+</ul>
+
+<p class="dim">The source is in <code>marty_mcp/server.py</code>. The same setup is in the repo README under Poses.</p>
+</body>
+</html>

@@ -1,129 +1,259 @@
-"""The tools. Each call opens its own connection and closes it: an idle server costs marty
-nothing, and a call that is cancelled stops sending hellos, which stops the arm within a second.
+"""The tools. Everything goes through the station's web API (http://lab.local:8090), the same
+one its page uses: one port, and the station arbitrates for the agent as it does for the page.
 
-Claude gets no joint control and can't save poses: it goes only to poses saved on the station,
-plus a scan's turn of the base.
+The agent gets no joint control and can't save poses: it goes only to poses saved on the
+station, plus a scan's turn of the base. It can start a task on the VLA policy and follow it.
+A cancelled move is stopped (/api/poses/stop); a cancelled wait just stops waiting.
 """
-import contextlib
-import math
+import json
 import threading
+import time
+import urllib.error
+import urllib.request
 
 import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from marty_client import Marty
-from marty_gym.env import MartyEnv
-
 JOINT_NAMES = ['base', 'shoulder', 'elbow', 'wrist tilt', 'wrist rotate']
-CONNECT_S = 4.0      # the first state and frame after connecting (a .local lookup can take 2 s)
-STALE_S = 2.0        # a state or frame older than this isn't what the bench looks like now
-SETTLE_S = 0.5       # after arriving, wait this long so the picture isn't blurred
+HTTP_TIMEOUT_S = 5.0   # the station answers at once; /api/frame?after= waits up to 2 s
+STALE_S = 2.0          # a state or picture older than this isn't what the bench looks like now
+SETTLE_S = 0.5         # after arriving, wait this long so the picture isn't blurred
+POLL_S = 0.1
+POSE_ANSWER_S = 3.0    # the station sends a GO on its next tick, and marty lists it at once
+POSE_TIMEOUT_S = 120.0
+HOME_TIMEOUT_S = 90.0
+MAX_WAIT_S = 120.0     # run_status(wait_s) cap: an MCP call shouldn't hang for minutes
+RUNNING = ('running', 'homing')
 
 INSTRUCTIONS = """Marty is a robot arm on the user's workbench with a camera on its wrist. Use these tools to \
 see what is physically in front of them instead of asking them to describe it. look() moves nothing, so start \
 there; look_from() and scan() move the arm, which their hands or a half-built project may be next to, so move \
 only when another view would help. Frames are 640x360 with focus fixed at far: say when something is too small \
-or blurred to read rather than guessing."""
+or blurred to read rather than guessing. run_task() hands the arm to a learned policy for one task; follow it with \
+run_status(wait_s=...) and stop_run() if it goes wrong. Full docs: the station's /docs page."""
 
 LOOKS = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 MOVES = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+
+RUN_ERRORS = {  # lab's refusals, as the agent should hear them
+    'no model loaded': "No model is loaded on lab. The user loads one on the station's RUN tab.",
+    'loading': "Lab is still loading a model. Try again in a minute.",
+    'no marty': "Lab can't see marty. Is marty on, and has it checked in with lab?",
+    'busy': "A run is already going. Use run_status() to follow it or stop_run() to end it.",
+    'empty command': "Say what the task is.",
+    'lab not answering': "The VLA server on lab isn't answering. Is marty-vla running?",
+    'no lab configured': "This station has no VLA server configured.",
+}
 
 
 class Cancelled(Exception):
     pass
 
 
-class Arm:
-    """One tool call's connection. cancelled is set when the call is: the next wait ends."""
+def http_fetch(base):
+    """fetch(method, path, body) -> (status, headers, bytes) against the station at base."""
+    def fetch(method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(base + path, data=data, method=method,
+                                     headers={'Content-Type': 'application/json'} if data else {})
+        try:
+            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as r:
+                return r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers), e.read()
+        except (urllib.error.URLError, OSError) as e:
+            raise ToolError(f"Can't reach the station at {base}: {getattr(e, 'reason', e)}. "
+                            "Is marty-station running on lab?") from None
+    return fetch
 
-    def __init__(self, env, cancelled):
-        self.env = env
-        self.marty = env.backend
-        self.abort = lambda: 'cancelled' if cancelled.is_set() else None
+
+class Station:
+    """One tool call's view of the station. cancelled is set when the call is."""
+
+    def __init__(self, fetch, cancelled):
+        self.fetch = fetch
+        self.cancelled = cancelled
+
+    def json(self, method, path, body=None):
+        status, _, data = self.fetch(method, path, body)
+        try:
+            reply = json.loads(data or b'{}')
+        except ValueError:
+            reply = None
+        if not isinstance(reply, dict):
+            if status == 404:
+                raise ToolError(f"The station doesn't know {path.split('?')[0]}: it needs deploying.")
+            raise ToolError(f"The station answered {path} with HTTP {status}.")
+        return status, reply
+
+    def sleep(self, s):
+        if self.cancelled.wait(s):
+            raise Cancelled
 
     def state(self):
-        try:
-            state, _ = self.marty.newest_state(CONNECT_S)
-        except TimeoutError:
-            raise ToolError("No state from marty. Is it on, and is the station running on lab?") from None
-        if self.marty.state_age_s() > STALE_S:
+        status, state = self.json('GET', '/api/state')
+        if status == 503:
+            raise ToolError("No state from marty. Is it on, and is the station connected to it?")
+        if status != 200:
+            raise ToolError(f"The station's state failed (HTTP {status}).")
+        if state.get('age_s', 0) > STALE_S:
             raise ToolError("Marty stopped answering.")
         return state
 
-    def view(self, not_before=-math.inf):
-        """[caption, picture]: the newest frame, taken at or after not_before (marty's clock)."""
-        state = self.state()
-        frame = self.marty.latest_frame() or self.marty.wait_frame(None, CONNECT_S)
-        while frame is not None and frame.t < not_before:
-            frame = self.marty.wait_frame(frame, STALE_S)
-        if frame is None:
+    def picture(self, after=None):
+        """(jpeg, how old it is in s): the newest picture, or the first taken at or after `after`."""
+        path = '/api/frame' if after is None else f'/api/frame?after={after:.3f}'
+        status, headers, data = self.fetch('GET', path)
+        if status == 503:
             raise ToolError("No pictures from marty's camera. Is marty-camera running?")
-        age = self.state()['t'] - frame.t
+        if status == 504:
+            raise ToolError("The camera sent no new picture after the arm stopped.")
+        if status == 404:
+            raise ToolError("The station doesn't serve pictures yet: it needs deploying.")
+        if status != 200:
+            raise ToolError(f"The picture failed (HTTP {status}).")
+        age = float({k.lower(): v for k, v in headers.items()}.get('x-frame-age-s', 0))
         if age > STALE_S:
             raise ToolError(f"The newest picture is {age:.0f} s old, so it may not show the bench as it is now.")
-        return [f"Taken {max(age, 0):.1f} s ago. {where(state)}", Image(data=frame.jpeg, format='jpeg')]
+        return data, age
+
+    def view(self, after=None):
+        """[caption, picture]."""
+        jpeg, age = self.picture(after)
+        return [f"Taken {max(age, 0):.1f} s ago. {where(self.state())}", Image(data=jpeg, format='jpeg')]
 
     def go(self, name, base_offset=0.0):
-        """Go to a pose; the marty time from which frames are steady."""
-        self.state()
+        """Go to a pose; marty's time from which pictures are steady. Cancelling stops the arm."""
+        if 'poses' not in self.state():
+            raise ToolError("Marty's software doesn't know poses yet: it needs deploying.")
+        status, reply = self.json('POST', '/api/poses/go', {'name': name, 'base_offset': base_offset})
+        if not reply.get('ok'):
+            raise ToolError(f"The arm isn't going to {name!r}: {reply.get('error', f'HTTP {status}')}")
+        asked = time.monotonic()
         try:
-            if self.env.go_to_pose(name, base_offset, abort=self.abort):
-                raise Cancelled
-        except (RuntimeError, TimeoutError) as e:
-            raise ToolError(f"The arm isn't at {name!r}: {e}") from None
-        return self.state()['t'] + SETTLE_S
+            while True:
+                self.sleep(POLL_S)
+                _, move = self.json('GET', f"/api/poses/move/{reply['id']}")
+                if move['status'] == 'done':
+                    return move['t'] + SETTLE_S
+                if move['status'] == 'failed':
+                    raise ToolError(f"The arm isn't at {name!r}: {move['reason']}")
+                waited = time.monotonic() - asked
+                if move['status'] == 'waiting' and waited > POSE_ANSWER_S:
+                    raise ToolError("Marty didn't answer the pose request.")
+                if waited > POSE_TIMEOUT_S:
+                    self.stop_pose()
+                    raise ToolError(f"The arm didn't reach {name!r} within {POSE_TIMEOUT_S:.0f} s, so it was stopped.")
+        except Cancelled:
+            self.stop_pose()
+            raise
+
+    def stop_pose(self):
+        try:
+            self.json('POST', '/api/poses/stop')
+        except ToolError:
+            pass  # the station is gone, and with it the hellos that keep the move going
+
+    def go_home(self):
+        before = self.state()
+        status, reply = self.json('POST', '/api/home')
+        if not reply.get('ok'):
+            raise ToolError(f"The arm isn't going home: {reply.get('error', f'HTTP {status}')}")
+        count = reply.get('homes_completed', before.get('homes_completed', 0))
+        started, deadline = False, time.monotonic() + HOME_TIMEOUT_S
+        while time.monotonic() < deadline:
+            self.sleep(POLL_S * 2)
+            state = self.state()
+            if state.get('homes_completed', 0) > count:
+                return "The arm is home."
+            if state.get('homing'):
+                started = True
+            elif started:
+                raise ToolError("Homing stopped before the arm got home: the pad or another client took over.")
+        raise ToolError(f"The arm didn't get home within {HOME_TIMEOUT_S:.0f} s.")
+
+    # ---- the VLA policy on lab, through the station ------------------------------------------
+    def lab(self, method, kind, body=None):
+        status, reply = self.json(method, f'/api/vla/{kind}', body)
+        if status != 200:
+            raise ToolError(f"The station's /api/vla/{kind} failed (HTTP {status}).")
+        return reply
+
+    def run_status(self):
+        reply = self.lab('GET', 'status')
+        if not reply.get('ok'):
+            raise ToolError(RUN_ERRORS.get(reply.get('error'), f"Lab: {reply.get('error')}"))
+        return reply
 
 
 def where(state):
     angles = ', '.join(f"{n} {'unknown' if a is None else f'{a:.0f}'}"
-                       for n, a in zip(JOINT_NAMES, state['joint_pos']))
+                       for n, a in zip(JOINT_NAMES, state.get('joint_pos') or []))
     return f"Joints in degrees: {angles}."
 
 
-def build(robot='lab.local', connect=None):
-    """The MCP server. connect() -> a Marty, for tests."""
-    connect = connect or (lambda: Marty(robot, role='claude'))
+def describe_run(status, now=time.time):
+    """Lab's status as a few sentences for the agent."""
+    model = status.get('model') or {}
+    lines = [f"Lab is {status['state']}; it sees marty as {status.get('marty', 'unknown')}."]
+    if model.get('path'):
+        lines.append(f"Model: {model['path'].rsplit('/', 1)[-1]}, {status.get('execute_steps')} steps per plan.")
+    elif status['state'] != 'loading':
+        lines.append("No model is loaded.")
+    run = status.get('run')
+    if run:
+        lines.append(f"Run {run['id']} ({run['text']!r}) has been going {now() - run['started']:.0f} s"
+                     + (" and is homing the arm." if status['state'] == 'homing' else "."))
+    last = status.get('last')
+    if last:
+        lines.append(f"Last run: {last['id']} ({last['text']!r}) ended {last['result']!r} after {last['steps']} steps.")
+    return ' '.join(lines)
+
+
+def build(station='http://lab.local:8090', fetch=None):
+    """The MCP server. fetch(method, path, body) -> (status, headers, bytes), for tests."""
+    fetch = fetch or http_fetch(station.rstrip('/'))
     server = MCPServer('marty', instructions=INSTRUCTIONS)
-    one_at_a_time = threading.Lock()
+    moving = threading.Lock()  # one move at a time; looks and run checks never wait behind one
 
-    def tool(annotations):
-        """Register fn(arm, ...) as a tool: it runs on a thread with its own connection."""
-        def register(fn):
-            def call(cancelled, args):
-                with one_at_a_time, contextlib.closing(connect()) as marty:
-                    return fn(Arm(MartyEnv(marty), cancelled), *args)
+    def tool(fn, one_at_a_time=False):
+        """fn(station, ...) as a tool body: it runs on a thread, and cancelling the call stops it."""
+        def call(cancelled, args):
+            st = Station(fetch, cancelled)
+            if not one_at_a_time:
+                return fn(st, *args)
+            with moving:
+                return fn(st, *args)
 
-            async def run(*args):
-                cancelled = threading.Event()
-                try:
-                    return await anyio.to_thread.run_sync(call, cancelled, args, abandon_on_cancel=True)
-                finally:
-                    cancelled.set()
-            return run
-        return register
+        async def run(*args):
+            cancelled = threading.Event()
+            try:
+                return await anyio.to_thread.run_sync(call, cancelled, args, abandon_on_cancel=True)
+            finally:
+                cancelled.set()
+        return run
 
-    look_ = tool(LOOKS)(lambda arm: arm.view())
-    look_from_ = tool(MOVES)(lambda arm, pose: arm.view(arm.go(pose)))
+    look_ = tool(lambda st: st.view())
+    look_from_ = tool(lambda st, pose: st.view(st.go(pose)), one_at_a_time=True)
 
-    @tool(MOVES)
-    def scan_(arm, pose):
-        angle = (arm.state().get('pose_rules') or {}).get('scan_angle', 0.0)
+    def scan_body(st, pose):
+        angle = (st.state().get('pose_rules') or {}).get('scan_angle', 0.0)
         seen = []
         for offset in (-angle, 0.0, angle):
             try:
-                picture = arm.view(arm.go(pose, offset))
+                picture = st.view(st.go(pose, offset))
             except ToolError as e:
                 if not seen:
                     raise
                 return [*seen, f"The scan stopped before base {offset:+.0f} deg: {e}"]
             seen += [f"Base {offset:+.0f} deg from the pose.", *picture]
         return seen
+    scan_ = tool(scan_body, one_at_a_time=True)
 
-    @tool(LOOKS)
-    def list_poses_(arm):
-        state = arm.state()
+    def list_poses_body(st):
+        state = st.state()
         if 'poses' not in state:
             raise ToolError("Marty's software doesn't know poses yet: it needs deploying.")
         rules = state['pose_rules']
@@ -131,16 +261,43 @@ def build(robot='lab.local', connect=None):
                  for name, angles in sorted(state['poses'].items())]
         return '\n'.join([*(lines or ["No poses saved yet. The user saves them on the station's CONFIGURATION tab."]),
                           f"Scan angle: {rules['scan_angle']:.0f} deg each side. {where(state)}"])
+    list_poses_ = tool(list_poses_body)
+    go_home_ = tool(lambda st: st.go_home(), one_at_a_time=True)
 
-    @tool(MOVES)
-    def go_home_(arm):
-        arm.state()
-        try:
-            if arm.env.go_home(abort=arm.abort):
-                raise Cancelled
-        except TimeoutError as e:
-            raise ToolError(str(e)) from None
-        return "The arm is home."
+    def run_task_body(st, task):
+        reply = st.lab('POST', 'run', {'text': task, 'source': 'agent'})
+        if not reply.get('ok'):
+            raise ToolError(RUN_ERRORS.get(reply.get('error'), f"Lab refused the run: {reply.get('error')}"))
+        return (f"Run {reply['id']} started: {task!r}. The policy drives the arm until it finishes or times out, "
+                "then the arm goes home. Follow it with run_status(wait_s=...); stop_run() ends it.")
+    run_task_ = tool(run_task_body)
+
+    def run_status_body(st, wait_s, picture):
+        status = st.run_status()
+        deadline = time.monotonic() + min(max(wait_s, 0.0), MAX_WAIT_S)
+        while status['state'] in RUNNING and time.monotonic() < deadline:
+            st.sleep(0.5)
+            status = st.run_status()
+        out = [describe_run(status)]
+        if picture:
+            try:
+                out += st.view()
+            except ToolError as e:
+                out.append(f"No picture: {e}")
+        return out
+    run_status_ = tool(run_status_body)
+
+    def stop_run_body(st):
+        status = st.run_status()
+        if status['state'] not in RUNNING:
+            return "Nothing is running. " + describe_run(status)
+        st.lab('POST', 'stop')
+        deadline = time.monotonic() + 10.0
+        while status['state'] in RUNNING and time.monotonic() < deadline:
+            st.sleep(0.25)
+            status = st.run_status()
+        return "Stopped. The arm stays where the policy left it. " + describe_run(status)
+    stop_run_ = tool(stop_run_body)
 
     @server.tool(annotations=LOOKS, structured_output=False)
     async def look():
@@ -166,5 +323,22 @@ def build(robot='lab.local', connect=None):
     async def go_home():
         """Fold the arm to its home pose. This opens the gripper, dropping anything it holds."""
         return await go_home_()
+
+    @server.tool(annotations=MOVES, structured_output=False)
+    async def run_task(task: str):
+        """Start the learned policy on lab doing one task, in plain words (e.g. "pick up the red cube").
+        Returns at once; the arm moves on its own until the task ends. Follow it with run_status."""
+        return await run_task_(task)
+
+    @server.tool(annotations=LOOKS, structured_output=False)
+    async def run_status(wait_s: float = 0.0, picture: bool = True):
+        """How the current or last run is going, with a picture. wait_s (up to 120) first waits for a
+        running task to end, so you needn't poll. Moves nothing."""
+        return await run_status_(wait_s, picture)
+
+    @server.tool(annotations=MOVES, structured_output=False)
+    async def stop_run():
+        """Stop the running task now. The arm stops where it is and does not go home."""
+        return await stop_run_()
 
     return server

@@ -82,7 +82,7 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
 - `marty_client/` — the interface layer: `Marty`, one connection to the robot (state, actions, commands, one camera stream). The env, the station and a deployment runtime all use it
 - `marty_gym/` — `MartyEnv`, a Gym env on `Marty`, plus the wire protocol and pad mapping it shares with main.py
 - `station/` — the web app, run where demos are collected (`./station.sh`, http://localhost:8090): the HUD, this machine's pad driving the arm, and the demo recorder. Talks to marty over the network; marty runs no web server
-- `marty_mcp/` — Claude's tools: see the workspace through the wrist camera and go to saved poses (see Poses)
+- `marty_mcp/` — agent tools (MCP): see the workspace, go to saved poses, run a task and follow it (see Poses)
 - `pyproject.toml` — pip-installs `marty_gym`, `marty_client` and `station` (`pip install -e '.[station]'` for the station's extras)
 - `tools/` — run by hand from the repo root, e.g. `python -m tools.encoder_check`
   - `check_home.py` — `deploy.sh` runs it to refuse a flash unless the arm is at home
@@ -219,11 +219,11 @@ If only the MOVE DIRECTLY joints differ, the arm goes straight to the pose. Othe
 
 Marty says "Moving" a second before it goes. Moving the robot's pad, HOME, any client driving the arm, a blocked joint or the asking client going quiet all stop it. The spoken "stop" does not: it only ends policy runs.
 
-**Claude's tools.** `marty_mcp` is an MCP server with `look`, `look_from`, `scan` (the pose with the base turned SCAN ANGLE either way), `list_poses` and `go_home`. It can't jog joints or save poses. On the machine running Claude Code:
+**Agent tools.** `marty_mcp` is an MCP server, for any MCP client, with `look`, `look_from`, `scan` (the pose with the base turned SCAN ANGLE either way), `list_poses`, `go_home`, and `run_task`, `run_status` and `stop_run` for the VLA policy loaded on the RUN tab. It can't jog joints, save poses or load models. It talks only to the station's web API (8090). Full setup and the API it uses: the station's DOCS page (`/docs`). On the machine running the agent:
 
 ```bash
 pip install -e '.[mcp]'
-claude mcp add marty -- "$(which python)" -m marty_mcp    # --robot marty.local if no station is running on lab
+claude mcp add marty -- "$(which python)" -m marty_mcp    # --station http://<host>:8090 if not lab.local
 ```
 
 ### Camera

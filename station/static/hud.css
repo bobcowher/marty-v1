@@ -194,6 +194,8 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 .tabs { gap: 8px; }
 .tab { font-size: 16px; font-weight: 700; letter-spacing: .2em; padding: 8px 22px; border-color: var(--cyan); color: var(--cyan); }
 .tab.active { background: var(--cyan); color: var(--bg); box-shadow: 0 0 12px var(--cyan); }
+a.tab { border: 1px solid var(--line); color: var(--dim); text-decoration: none; }  /* DOCS: a page, not a tab */
+a.tab:hover { border-color: var(--cyan); color: var(--cyan); }
 #record-panel { flex: 1; display: flex; flex-direction: column; gap: 12px; padding-top: 26px; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 10px; letter-spacing: .15em; color: var(--dim); }
 .field input { font: inherit; font-size: 14px; color: var(--white); background: var(--bg); border: 1px solid var(--line); padding: 6px 8px; }

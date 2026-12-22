@@ -20,7 +20,7 @@ station = [
     "marty-v1-data @ git+https://github.com/bobcowher/marty-v1-data@d995d67",
 ]
 
-# Claude's tools (python -m marty_mcp), run where Claude Code runs
+# Agent tools (python -m marty_mcp), run where the agent's MCP client runs
 mcp = ["mcp>=2,<3"]
 
 [tool.setuptools]
