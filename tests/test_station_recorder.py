@@ -522,11 +522,35 @@ def test_no_new_demo_starts_over_one_still_waiting_after_a_restart(rig):
 
 def test_page_go_is_sent_once_on_the_next_tick_and_refused_mid_demo(rig):
     env, pad, rec, _ = rig
-    env.request_pose = lambda name: env.calls.append(('pose', name))
+    env.request_pose = lambda name, offset: env.calls.append(('pose', name, offset)) or 7
     rec.request_pose('forward')
     rec.tick()
     rec.tick()
-    assert [c for c in env.calls if c[0] == 'pose'] == [('pose', 'forward')]
+    assert [c for c in env.calls if c[0] == 'pose'] == [('pose', 'forward', 0.0)]
     start_demo(env, pad, rec)
     with pytest.raises(RuntimeError):
         rec.request_pose('forward')
+
+
+def test_a_go_can_be_followed_until_marty_says_how_it_ended(rig):
+    env, pad, rec, _ = rig
+    moves = {}
+    env.request_pose = lambda name, offset: 7
+    env.pose_move = moves.get
+    first = rec.request_pose('forward', -30.0)
+    assert rec.pose_progress(first) == {'status': 'waiting', 'reason': None}   # not sent yet
+    rec.tick()
+    assert rec.pose_progress(first)['status'] == 'waiting'                    # marty hasn't listed it
+    moves[7] = {'status': 'moving', 'reason': None}
+    assert rec.pose_progress(first)['status'] == 'moving'
+    moves[7] = {'status': 'failed', 'reason': 'stopped from the station'}
+    assert rec.pose_progress(first) == {'status': 'failed', 'reason': 'stopped from the station'}
+    second = rec.request_pose('forward')
+    rec.request_home()
+    rec.tick()                                                                # HOME wins: never sent
+    assert rec.pose_progress(second)['status'] == 'failed'
+    assert rec.pose_progress(first)['reason'] == 'stopped from the station'   # still its own answer
+    rec.request_pose('forward')
+    rec.tick()
+    assert 'replaced' in rec.pose_progress(first)['reason']
+    assert rec.pose_progress(99)['reason'] == 'no such move'

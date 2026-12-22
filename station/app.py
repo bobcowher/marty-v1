@@ -10,7 +10,7 @@ import time
 
 from flask import Flask, Response, abort, jsonify, request
 
-from marty_gym.protocol import checked_mac as checked
+from marty_gym.protocol import MAX_BASE_OFFSET_DEG, checked_mac as checked
 
 HOME_GRIPPER_TIMEOUT_S = 30   # gripper homing blocks main.py for seconds
 COMMAND_TIMEOUT_S = 1.0
@@ -22,12 +22,13 @@ BT_POLL_S = 0.25
 NO_PAD = {'connected': False, 'name': None}
 PAGE_SESSION_COMMANDS = ('start', 'done', 'keep', 'discard', 'fumble')  # 'held' is the recorder's
 NOT_RESPONDING = 'main.py not responding'
+FRAME_WAIT_S = 2.0           # /api/frame?after=: how long to wait for a newer picture
 
 
 def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0,
                stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []},
                rename=None, get_phrases=None, set_phrases=None, vla=None, set_mode=None, home=None,
-               pad_update=None, go_pose=None):
+               pad_update=None, go_pose=None, pose_progress=None):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
     stats(): the dataset summary (marty_v1_data.Dataset.summary of the recording root).
     rename(task, description): relabel a task folder's demos (Dataset.rename_task);
@@ -39,7 +40,8 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     vla(msg): one request to the VLA server on lab, its reply (vla_server.cli.request).
     set_mode('record' | 'run'): the recorder's mode; raises RuntimeError mid-demo.
     home(): send the arm home, as the pad's Back does; raises RuntimeError mid-demo.
-    go_pose(name): send the arm to a saved pose; raises RuntimeError mid-demo.
+    go_pose(name, base_offset): send the arm to a saved pose, its base turned base_offset degrees;
+    an id for pose_progress(id) -> {'status', 'reason'}; raises RuntimeError mid-demo.
     pad_update(msg, host): one update from the page's pad (station.browser_pad.BrowserPad.update)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
@@ -62,6 +64,10 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     @app.get('/')
     def index():
         return app.send_static_file('index.html')
+
+    @app.get('/docs')
+    def docs():
+        return app.send_static_file('docs.html')
 
     @app.get('/api/state')
     def get_state():
@@ -174,8 +180,9 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         body = request.get_json(silent=True) or {}
         if kind == 'load':
             return ask_lab({'kind': 'load', 'path': str(body.get('path', ''))})
-        if kind == 'run':
-            return ask_lab({'kind': 'run', 'text': str(body.get('text', '')), 'source': 'station'})
+        if kind == 'run':  # source: who asked, kept in lab's run record ('agent' from marty_mcp)
+            source = body.get('source') if body.get('source') in ('station', 'agent') else 'station'
+            return ask_lab({'kind': 'run', 'text': str(body.get('text', '')), 'source': source})
         if kind == 'settings':  # lab keeps it and checks it against the loaded model
             return ask_lab({'kind': 'settings', 'execute_steps': body.get('execute_steps')})
         if kind == 'stop':
@@ -190,12 +197,14 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
 
     @app.post('/api/home')
     def go_home():
+        """homes_completed: main.py's count before this one, so a caller can wait for it to go up."""
+        state, _ = marty.wait_state(0, 0)
         try:
             if home:
                 home()
         except RuntimeError as e:
             return jsonify({'ok': False, 'error': str(e)}), 409
-        return jsonify({'ok': True})
+        return jsonify({'ok': True, 'homes_completed': (state or {}).get('homes_completed', 0)})
 
     # Saved poses and the rules for moving to them live on marty (core/poses.py), which checks
     # them; they come back in its state. GO goes through the recorder, like HOME: a move needs
@@ -211,15 +220,31 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
             return send({'cmd': 'set_rules', 'rules': body.get('rules')})
         if action == 'reset_rules':
             return send({'cmd': 'reset_rules'})
+        if action == 'stop':  # ends any pose move, whoever asked for it
+            return send({'cmd': 'stop_pose'})
         if action != 'go':
             abort(404)
+        offset = body.get('base_offset', 0.0)
         if go_pose is None or not isinstance(body.get('name'), str):
             return jsonify({'ok': False, 'error': 'which pose?'}), 400
+        if (not isinstance(offset, (int, float)) or isinstance(offset, bool)
+                or not abs(offset) <= MAX_BASE_OFFSET_DEG):
+            return jsonify({'ok': False, 'error': f"base_offset is -{MAX_BASE_OFFSET_DEG:.0f} to "
+                                                  f"{MAX_BASE_OFFSET_DEG:.0f} degrees"}), 400
         try:
-            go_pose(body['name'])
+            ask = go_pose(body['name'], float(offset))
         except RuntimeError as e:
             return jsonify({'ok': False, 'error': str(e)}), 409
-        return jsonify({'ok': True})
+        return jsonify({'ok': True, 'id': ask})
+
+    @app.get('/api/poses/move/<int:ask>')
+    def pose_move(ask):
+        """What became of the move /api/poses/go gave this id; 't' is marty's clock as of the answer."""
+        if pose_progress is None:
+            abort(404)
+        progress = pose_progress(ask)
+        state, _ = marty.wait_state(0, 0)  # after: a done move's 't' is no earlier than its end
+        return jsonify({**progress, 't': (state or {}).get('t')})
 
     @app.post('/api/mode')
     def mode():
@@ -290,6 +315,26 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         return jsonify({'frames': frame is not None and age < 2, 'fps': round(marty.frame_rate(), 1),
                         'width': frame.width if frame else None, 'height': frame.height if frame else None,
                         'age_s': None if frame is None else round(age, 1)})
+
+    @app.get('/api/frame')
+    def still():
+        """The newest picture as one JPEG, for agents. ?after=T waits up to FRAME_WAIT_S for one taken
+        at or after T (marty's clock, as state['t']). X-Frame-T: when it was taken; X-Frame-Age-S: how
+        long before marty's newest state."""
+        after = request.args.get('after', type=float)
+        frame = marty.latest_frame()
+        deadline = time.monotonic() + FRAME_WAIT_S
+        while after is not None and (frame is None or frame.t < after) and time.monotonic() < deadline:
+            frame = marty.wait_frame(frame, max(deadline - time.monotonic(), 0.01)) or frame
+        if frame is None:
+            return jsonify({'ok': False, 'error': 'no pictures from marty'}), 503
+        if after is not None and frame.t < after:
+            return jsonify({'ok': False, 'error': 'no new picture since the arm stopped'}), 504
+        state, _ = marty.wait_state(0, 0)
+        age = (state or {}).get('t', frame.t) - frame.t
+        return Response(frame.jpeg, mimetype='image/jpeg',
+                        headers={'X-Frame-T': f'{frame.t:.3f}', 'X-Frame-Age-S': f'{age:.2f}',
+                                 'Cache-Control': 'no-store'})
 
     @app.get('/video')
     def video():

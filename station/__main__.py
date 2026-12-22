@@ -48,7 +48,8 @@ def make_station(marty, pad=None, root='dataset', no_gripper=False, video_min_ga
                      stats=dataset.summary, rename=rename,
                      get_phrases=dataset.phrases, set_phrases=dataset.set_phrases,
                      vla=(lambda msg: request(lab, msg)) if lab else None, set_mode=recorder.set_mode,
-                     home=recorder.request_home, go_pose=recorder.request_pose, pad_update=getattr(pad, 'update', None))
+                     home=recorder.request_home, go_pose=recorder.request_pose, pose_progress=recorder.pose_progress,
+                     pad_update=getattr(pad, 'update', None))
     return app, ControlLoop(recorder, hz=CONTROL_HZ, robot=robot)
 
 

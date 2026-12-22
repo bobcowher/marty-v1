@@ -414,7 +414,7 @@ def test_home_asks_the_recorder():
     calls = []
     _, client = app_with(home=lambda: calls.append('home'))
     r = client.post('/api/home')
-    assert r.status_code == 200 and r.get_json() == {'ok': True} and calls == ['home']
+    assert r.status_code == 200 and r.get_json() == {'ok': True, 'homes_completed': 0} and calls == ['home']
 
 
 def test_home_mid_demo_is_refused():
@@ -483,16 +483,69 @@ def test_pose_changes_go_to_marty(action, body, cmd):
 
 def test_pose_go_goes_through_the_recorder():
     went = []
-    marty, client = app_with(go_pose=went.append)
-    assert client.post('/api/poses/go', json={'name': 'forward'}).get_json() == {'ok': True}
-    assert went == ['forward'] and marty.received == []
+    marty, client = app_with(go_pose=lambda name, offset: went.append((name, offset)) or len(went))
+    assert client.post('/api/poses/go', json={'name': 'forward'}).get_json() == {'ok': True, 'id': 1}
+    assert client.post('/api/poses/go', json={'name': 'forward', 'base_offset': -30}).get_json()['id'] == 2
+    assert went == [('forward', 0.0), ('forward', -30.0)] and marty.received == []
     assert client.post('/api/poses/go', json={}).status_code == 400
+    for bad in (61, -61, True, '30', float('nan')):
+        assert client.post('/api/poses/go', json={'name': 'forward', 'base_offset': bad}).status_code == 400, bad
     assert client.post('/api/poses/explode', json={}).status_code == 404
 
 
 def test_pose_go_is_refused_mid_demo():
-    def busy(name):
+    def busy(name, offset):
         raise RuntimeError("a demo is in progress")
     _, client = app_with(go_pose=busy)
     r = client.post('/api/poses/go', json={'name': 'forward'})
     assert r.status_code == 409 and 'demo' in r.get_json()['error']
+
+
+def test_a_pose_move_can_be_followed_and_stopped():
+    marty, client = app_with(pose_progress=lambda ask: {'status': 'moving', 'reason': None})
+    marty.push({'t': 12.5})
+    assert client.get('/api/poses/move/3').get_json() == {'status': 'moving', 'reason': None, 't': 12.5}
+    assert client.post('/api/poses/stop').get_json() == {'ok': True}
+    assert marty.received == [{'cmd': 'stop_pose'}]
+
+
+def test_home_says_how_many_homes_marty_had_finished():
+    marty, client = app_with(home=lambda: None)
+    marty.push({'homes_completed': 4})
+    assert client.post('/api/home').get_json() == {'ok': True, 'homes_completed': 4}
+
+
+def test_frame_is_the_newest_jpeg_with_when_it_was_taken():
+    marty, client = app_with()
+    assert client.get('/api/frame').status_code == 503
+    marty.push({'t': 101.0})
+    marty.push_frame(Frame(seq=1, t=100.5, width=640, height=360, jpeg=b'\xff\xd8one'))
+    r = client.get('/api/frame')
+    assert r.status_code == 200 and r.mimetype == 'image/jpeg' and r.data == b'\xff\xd8one'
+    assert r.headers['X-Frame-T'] == '100.500' and r.headers['X-Frame-Age-S'] == '0.50'
+
+
+def test_frame_after_waits_for_a_newer_picture():
+    marty, client = app_with()
+    marty.push({'t': 101.0})
+    marty.push_frame(Frame(seq=1, t=100.0, width=640, height=360, jpeg=b'old'))
+    later = threading.Timer(0.2, marty.push_frame, [Frame(seq=2, t=101.2, width=640, height=360, jpeg=b'new')])
+    later.start()
+    assert client.get('/api/frame?after=101.0').data == b'new'
+
+
+def test_frame_after_with_no_new_picture_is_an_error_not_an_old_one(monkeypatch):
+    import station.app
+    monkeypatch.setattr(station.app, 'FRAME_WAIT_S', 0.2)
+    marty, client = app_with()
+    marty.push({'t': 101.0})
+    marty.push_frame(Frame(seq=1, t=100.0, width=640, height=360, jpeg=b'old'))
+    assert client.get('/api/frame?after=101.0').status_code == 504
+
+
+def test_a_run_says_who_asked():
+    sent = []
+    _, client = app_with(vla=lambda msg: sent.append(msg) or {'ok': True, 'id': 1})
+    client.post('/api/vla/run', json={'text': 'pick up the cube', 'source': 'agent'})
+    client.post('/api/vla/run', json={'text': 'pick up the cube', 'source': 'someone'})
+    assert [m['source'] for m in sent] == ['agent', 'station']

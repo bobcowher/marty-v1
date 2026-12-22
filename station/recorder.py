@@ -66,6 +66,8 @@ class DemoRecorder:
         self.run_mode = False     # the page is on its RUN tab: the pad can't start demos
         self._home_wanted = False  # the page's HOME, sent on the next tick
         self._pose_wanted = None   # the page's GO, likewise; our hellos keep the move alive
+        self._pose_asks = 0        # GOs asked for, so a caller can follow its own move
+        self._pose_sent = (0, None)  # (ask id, the seq marty lists it under): the newest sent
 
     def set_mode(self, mode):
         """'record' or 'run' (the page's tab). Run is refused while a demo is in progress."""
@@ -81,11 +83,28 @@ class DemoRecorder:
             raise RuntimeError("a demo is in progress: keep or discard it first")
         self._home_wanted = True
 
-    def request_pose(self, name):
-        """The page's GO. Refused while a demo is in progress."""
+    def request_pose(self, name, base_offset=0.0):
+        """The page's GO (or an agent's): an id for pose_progress(). Refused mid-demo."""
         if self.mode != 'idle':
             raise RuntimeError("a demo is in progress: keep or discard it first")
-        self._pose_wanted = name
+        self._pose_asks += 1
+        self._pose_wanted = (self._pose_asks, name, base_offset)
+        return self._pose_asks
+
+    def pose_progress(self, ask):
+        """What became of request_pose()'s ask: {'status': 'waiting' | 'moving' | 'done' | 'failed',
+        'reason'}. Only the newest ask is followed: an older one was replaced."""
+        if self._pose_wanted is not None and self._pose_wanted[0] == ask:
+            return {'status': 'waiting', 'reason': None}
+        sent, seq = self._pose_sent
+        if ask != sent:
+            reason = ("replaced by a newer move, or HOME was asked for first" if 0 < ask <= self._pose_asks
+                      else "no such move")
+            return {'status': 'failed', 'reason': reason}
+        move = self.env.pose_move(seq)
+        if move is None:
+            return {'status': 'waiting', 'reason': None}  # marty hasn't listed it yet
+        return {'status': move['status'], 'reason': move['reason']}
 
     def status(self):
         return {'phase': self.mode, 'episode': self.last_episode,
@@ -138,8 +157,8 @@ class DemoRecorder:
             self._pose_wanted = None
             self.env.request_home()
         elif self._pose_wanted is not None:
-            name, self._pose_wanted = self._pose_wanted, None
-            self.env.request_pose(name)
+            (ask, name, offset), self._pose_wanted = self._pose_wanted, None
+            self._pose_sent = (ask, self.env.request_pose(name, offset))
 
     def _drive(self, action):
         """Send the pad's action while it moves, one stop when it stops, then nothing.

@@ -96,9 +96,19 @@ class MartyEnv(gym.Env):
             self.backend.hello()
             time.sleep(HELLO_EVERY_S)
 
-    def request_pose(self, name):
-        """Ask for a pose without waiting. The caller keeps sending hellos, or main.py stops."""
-        return self.backend.request_pose(name)
+    def request_pose(self, name, base_offset=0.0):
+        """Ask for a pose without waiting; the seq its outcome is listed under. The caller keeps
+        sending hellos, or main.py stops."""
+        return self.backend.request_pose(name, base_offset)
+
+    def pose_move(self, seq):
+        """Our pose move listed under seq in marty's newest state ({'status', 'reason', ...}), or None."""
+        try:
+            state = self.backend.newest_state(0.5)[0]
+        except TimeoutError:
+            return None
+        return next((m for m in state.get('pose_moves', ())
+                     if m['client'] == self.client_name and m['seq'] == seq), None)
 
     def act(self, action):
         """Send one action now, without waiting out the control period (teleop between demos)."""
