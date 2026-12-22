@@ -30,6 +30,8 @@ import numpy as np
 from marty_gym.teleop import action_from
 from marty_v1_data import DatasetShard
 
+DONE_STEPS = 40          # recorded after done, until the page's DONE STEPS changes it (2 s at 20 Hz)
+MAX_DONE_STEPS = 200     # 10 s
 HELLO_EVERY = 10  # ticks between status hellos while stepping (the actions keep us alive anyway)
 
 
@@ -41,9 +43,13 @@ def git_commit(path='.'):
         return ''
 
 
+def is_done_steps(steps):
+    return type(steps) is int and 1 <= steps <= MAX_DONE_STEPS
+
+
 class DemoRecorder:
 
-    def __init__(self, env, pad, root='dataset', done_steps=40, max_steps=2400, no_gripper=False,
+    def __init__(self, env, pad, root='dataset', done_steps=DONE_STEPS, max_steps=2400, no_gripper=False,
                  data_commit=None):
         self.env = env
         self.pad = pad
@@ -74,6 +80,14 @@ class DemoRecorder:
             raise RuntimeError("a demo is in progress: keep or discard it first")
         self.run_mode = mode == 'run'
 
+    def set_done_steps(self, steps):
+        """The page's DONE STEPS. Refused while a demo is in progress: its shard is already sized."""
+        if not is_done_steps(steps):
+            raise ValueError(f"done steps is a whole number from 1 to {MAX_DONE_STEPS}")
+        if self.mode != 'idle':
+            raise RuntimeError("a demo is in progress: keep or discard it first")
+        self.done_steps = steps
+
     def request_home(self):
         """The page's HOME (what Back does). Refused while a demo is in progress."""
         if self.mode != 'idle':
@@ -83,7 +97,8 @@ class DemoRecorder:
     def status(self):
         return {'phase': self.mode, 'episode': self.last_episode,
                 'step': self.shard.mem_ctr if self.shard is not None else 0,
-                'kept': self.kept, 'link_drops': self.link_drops, 'no_gripper': self.no_gripper}
+                'kept': self.kept, 'link_drops': self.link_drops, 'no_gripper': self.no_gripper,
+                'done_steps': self.done_steps}
 
     def tick(self):
         """One control period."""

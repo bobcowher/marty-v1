@@ -604,6 +604,7 @@ function renderRecord() {
   $('rec-link').textContent = stops === null ? '—' : (st.link_drops ? `${st.link_drops} DROPS` : 'OK');
   $('rec-link').className = st.link_drops ? 'bad' : '';
   $('rec-fumble').textContent = sess ? (sess.fumble ? 'ON' : 'off') : '—';
+  renderDoneSteps(st, phase);
   const task = $('task');
   task.disabled = !sess || phase !== 'idle';
   if (sess && document.activeElement !== task && task.value !== sess.task) task.value = sess.task;
@@ -616,6 +617,31 @@ function renderRecord() {
     : st.phase === 'review' && sess && sess.episode === 0 ? 'marty restarted: keep or discard the finished demo on the pad'
     : (sess && !sess.task ? 'Type a task, then press Enter' : '');
 }
+// DONE STEPS: recorded as done after DONE (20 Hz: 40 steps = 2 s). The station keeps it.
+let doneStepsSaving = false;
+function renderDoneSteps(st, phase) {
+  const box = $('done-steps');
+  if (document.activeElement !== box && !doneStepsSaving) {
+    box.disabled = !st.done_steps || phase !== 'idle';
+    if (st.done_steps) box.value = st.done_steps;
+  }
+  $('done-steps-hint').textContent = box.value ? `after DONE · ${(Number(box.value) / 20).toFixed(2)} s` : '';
+}
+$('done-steps').oninput = () => renderRecord();
+$('done-steps').onkeydown = e => { if (e.key === 'Enter') $('done-steps').blur(); };
+$('done-steps').onchange = async () => {
+  doneStepsSaving = true;
+  let reply;
+  try {
+    reply = await (await fetch('/api/done_steps', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ done_steps: Number($('done-steps').value) }) })).json();
+  } catch (e) { reply = { ok: false, error: 'station not reachable' }; }
+  const msg = $('done-steps-msg');
+  msg.hidden = false;
+  msg.textContent = reply.ok ? `Saved: every demo now records ${reply.done_steps}.` : `Not saved: ${reply.error}`;
+  msg.className = 'small ' + (reply.ok ? 'saved' : 'bad');
+  doneStepsSaving = false;
+};
 // The dataset on this machine, per task. Fetched when the tab opens, the task changes or a
 // demo is kept: the files only change then, so nothing polls.
 const fmtMin = s => (s / 60).toFixed(1);

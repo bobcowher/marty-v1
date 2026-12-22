@@ -58,6 +58,11 @@
       <label class="field">TASK
         <input id="task" type="text" maxlength="200" placeholder="describe the task, e.g. pick up the red cup" autocomplete="off">
       </label>
+      <label class="field">DONE STEPS
+        <span class="run-steps"><input id="done-steps" type="number" inputmode="numeric" min="1" max="200" step="1" disabled
+          title="How many steps are recorded as done after DONE. Set between demos."> <span id="done-steps-hint" class="dim"></span></span>
+      </label>
+      <div id="done-steps-msg" class="small" hidden></div>
       <dl class="readout">
         <dt>RECORDER</dt><dd><span id="rec-dot" class="dot"></span> <span id="rec-name">NONE</span></dd>
         <dt>PHASE</dt><dd id="rec-phase">—</dd>

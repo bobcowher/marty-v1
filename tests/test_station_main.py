@@ -186,3 +186,25 @@ def test_the_station_has_no_usb_pad_option():
     import subprocess, sys
     out = subprocess.run([sys.executable, '-m', 'station', '--help'], capture_output=True, text=True).stdout
     assert 'usb' not in out.lower() and '--robot' in out
+
+
+def test_done_steps_set_on_the_page_survive_a_restart(tmp_path):
+    app, loop = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    assert loop.recorder.status()['done_steps'] == 40
+    r = app.test_client().post('/api/done_steps', json={'done_steps': 60})
+    assert r.get_json() == {'ok': True, 'done_steps': 60}
+    assert loop.recorder.done_steps == 60
+    app, loop = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    assert loop.recorder.done_steps == 60
+    assert app.test_client().get('/api/stats').get_json()['tasks'] == []  # the file isn't a task
+
+
+def test_bad_done_steps_are_refused_and_not_saved(tmp_path):
+    app, loop = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    client = app.test_client()
+    for bad in (0, -1, 201, 2.5, '40', True, None):
+        assert client.post('/api/done_steps', json={'done_steps': bad}).status_code == 400
+    loop.recorder.mode = 'recording'    # the demo's shard is already sized
+    r = client.post('/api/done_steps', json={'done_steps': 60})
+    assert r.status_code == 409 and 'demo' in r.get_json()['error']
+    assert loop.recorder.done_steps == 40 and not list(tmp_path.iterdir())

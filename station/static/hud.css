@@ -203,11 +203,11 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 #run-panel { flex: 1; display: flex; flex-direction: column; gap: 12px; padding-top: 26px; }
 .run-load { display: flex; align-items: center; gap: 12px; }
 .run-steps { display: flex; align-items: center; gap: 12px; }
-#steps { width: 5em; }
+#steps, #done-steps { width: 5em; }
 #policy-panel { padding-top: 26px; }
 #steps-msg { margin-top: 6px; }
-#steps-msg.saved { color: var(--green); }
-#steps-msg.bad { color: var(--amber); }
+#steps-msg.saved, #done-steps-msg.saved { color: var(--green); }
+#steps-msg.bad, #done-steps-msg.bad { color: var(--amber); }
 .run-load button { padding: 8px 18px; }
 #run-model-msg { color: var(--dim); }
 #run-model-msg.bad, #run-msg { color: var(--amber); }

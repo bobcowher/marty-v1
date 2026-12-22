@@ -165,6 +165,20 @@ def test_done_hold_records_20_done_steps_then_held_without_homing(rig):
     assert env.session['phase'] == 'review'
 
 
+def test_done_steps_changed_between_demos_apply_to_the_next(rig):
+    env, pad, rec, _ = rig
+    rec.set_done_steps(60)
+    start_demo(env, pad, rec)
+    pad.move()
+    for _ in range(45):
+        rec.tick()
+    press(pad, rec, 'Start')
+    for _ in range(65):
+        rec.tick()
+    assert rec.shard.arrays['done'][:rec.shard.mem_ctr].sum() == 60
+    assert env.session['phase'] == 'review'
+
+
 def finish(env, pad, rec):
     start_demo(env, pad, rec)
     pad.move()

@@ -18,10 +18,12 @@ from station.app import create_app
 from station.browser_pad import BrowserPad
 from vla_server.cli import DEFAULT_LAB, request
 from station.control import ControlLoop, SnapshotPad, say
-from station.recorder import DemoRecorder, git_commit
+from station.recorder import DONE_STEPS, DemoRecorder, git_commit, is_done_steps
 from vla_server.checkin import address_toward, checkin_loop
+from vla_server.core import read_state, write_state
 
 CONTROL_HZ = 20
+SETTINGS_FILE = '.station.json'  # in the recording root, the one place lab's service may write
 
 
 def make_station(marty, pad=None, root='dataset', no_gripper=False, video_min_gap_s=0.0, robot='marty',
@@ -34,7 +36,10 @@ def make_station(marty, pad=None, root='dataset', no_gripper=False, video_min_ga
     from marty_v1_data import Dataset
     pad = SnapshotPad(BrowserPad() if pad is None else pad)
     env = MartyEnv(marty, control_hz=CONTROL_HZ)
+    settings_file = os.path.join(root, SETTINGS_FILE)
+    saved = read_state(settings_file).get('done_steps')
     recorder = DemoRecorder(env, pad, root=root, no_gripper=no_gripper,
+                            done_steps=saved if is_done_steps(saved) else DONE_STEPS,
                             data_commit=git_commit(os.path.dirname(marty_v1_data.__file__)))
 
     dataset = Dataset(root)  # one, so its summary cache lasts the session
@@ -44,11 +49,16 @@ def make_station(marty, pad=None, root='dataset', no_gripper=False, video_min_ga
             raise RuntimeError("a demo is in progress: keep or discard it first")
         return dataset.rename_task(task, description)
 
+    def set_done_steps(steps):
+        recorder.set_done_steps(steps)
+        write_state(settings_file, done_steps=steps)
+
     app = create_app(marty, pad_info=pad.info, video_min_gap_s=video_min_gap_s,
                      stats=dataset.summary, rename=rename,
                      get_phrases=dataset.phrases, set_phrases=dataset.set_phrases,
                      vla=(lambda msg: request(lab, msg)) if lab else None, set_mode=recorder.set_mode,
-                     home=recorder.request_home, pad_update=getattr(pad, 'update', None))
+                     home=recorder.request_home, pad_update=getattr(pad, 'update', None),
+                     set_done_steps=set_done_steps)
     return app, ControlLoop(recorder, hz=CONTROL_HZ, robot=robot)
 
 
