@@ -18,7 +18,7 @@ from core.robot import (ELBOW_SPINNER_CLEARANCE_DEG, HOME_MAX_SPEED, HOME_MIN_SP
 from marty_gym.protocol import MAX_BASE_OFFSET_DEG
 
 POSES_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'poses.json')
-COMMANDS = ('save_pose', 'delete_pose', 'set_rules', 'reset_rules')
+COMMANDS = ('save_pose', 'delete_pose', 'set_rules', 'reset_rules', 'stop_pose')
 NAME_RE = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9 _-]{0,39}')
 
 BASE, SHOULDER, ELBOW, TILT, SPINNER = range(5)
@@ -121,6 +121,7 @@ class PoseMover:
         self.results = {}    # client -> its newest move, newest client last
         self._move = None    # the move in progress: one of the results
         self._finished = {}  # client -> when its last move ended
+        self._stop_asked = False  # stop_pose: the next step() ends the move, and main.py stops the motors
 
     @property
     def active(self):
@@ -135,6 +136,11 @@ class PoseMover:
         """Run one of COMMANDS; {'ok': True} or {'ok': False, 'error': ...}."""
         error = getattr(self, '_' + cmd['cmd'])(cmd)
         return {'ok': True} if error is None else {'ok': False, 'error': error}
+
+    def _stop_pose(self, cmd):
+        """End the move in progress at the next step. Nothing to stop is fine."""
+        self._stop_asked = self.active
+        return None
 
     def _save_pose(self, cmd):
         name = cmd.get('name')
@@ -183,6 +189,7 @@ class PoseMover:
         if busy is None and self.active:
             self.stop("replaced by a new move")
         result = {'client': client, 'seq': msg['seq'], 'name': name, 'status': 'moving', 'reason': None}
+        self._stop_asked = False
         self.results.pop(client, None)
         self.results[client] = result
         while len(self.results) > KEEP_RESULTS:
@@ -229,6 +236,8 @@ class PoseMover:
         alive: whether the client that asked is still there."""
         if not alive:
             return self.stop("the client that asked went quiet")
+        if self._stop_asked:
+            return self.stop("stopped from the station")
         now = self.clock()
         if now < self._starts_at:
             return None
@@ -269,6 +278,7 @@ class PoseMover:
         print(f"POSE: {self._move['name']!r} {status}" + (f": {reason}" if reason else ''))
         self._finished[self.client] = self.clock()
         self._move = None
+        self._stop_asked = False
 
     def state(self):
         """What clients and the page see, merged into main.py's state message."""

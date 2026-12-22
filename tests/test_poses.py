@@ -178,6 +178,21 @@ def test_the_client_going_quiet_stops_it(store):
     assert not sim.mover.active and 'quiet' in result['reason']
 
 
+def test_stop_pose_ends_the_move_and_the_motors_stop(store):
+    sim, result = moving_sim(store)
+    assert cmd(sim, 'stop_pose') == {'ok': True}
+    assert sim.mover.step(True) is None   # main.py stops the motors on None
+    assert not sim.mover.active and result == {**result, 'status': 'failed', 'reason': "stopped from the station"}
+
+
+def test_stop_pose_with_nothing_moving_is_fine_and_doesnt_stop_the_next_move(store):
+    sim = SimArm(store)
+    assert cmd(sim, 'stop_pose') == {'ok': True}
+    result = sim.go()
+    sim.run(max_s=60)
+    assert result['status'] == 'done'
+
+
 def test_losing_an_encoder_stops_it(store):
     sim, result = moving_sim(store)
     sim.arm.encoders[4] = -1
