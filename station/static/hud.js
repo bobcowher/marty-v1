@@ -625,7 +625,13 @@ function showPathField() {
   $('run-path-field').hidden = !adding;
   if (adding && document.activeElement !== $('run-path')) $('run-path').focus();
 }
-$('run-ckpt').onchange = showPathField;
+$('run-ckpt').onchange = () => { showPathField(); renderRun(); };
+$('run-path').oninput = renderRun;
+// The checkpoint picked in the form; '' while ADD NEW's path is blank or there is no list
+function pickedCheckpoint() {
+  const picked = $('run-ckpt').value;
+  return picked === ADD_NEW ? $('run-path').value.trim() : picked;
+}
 // A run that finishes training shows up without a reload; never redraw the list under an open menu
 setInterval(() => { if (tab === 'run' && document.activeElement !== $('run-ckpt')) refreshCheckpoints(); }, 30000);
 async function pollLab() {
@@ -673,18 +679,28 @@ function renderRun() {
   $('run-state').className = up ? st.state : '';
   const m = (up && st.model) || {};
   $('run-model').textContent = m.loading ? `loading ${baseName(m.loading)}…` : (baseName(m.path) || 'none loaded');
-  $('run-model-msg').textContent = m.error || '';
-  $('run-model-msg').className = m.error ? 'bad' : '';
-  if (up && !m.loading && m.path !== runModelPath) { runModelPath = m.path; refreshCheckpoints(); }
+  if (up && !m.loading && m.path !== runModelPath) {
+    // Loaded from another page or by an agent: follow it, unless another model was picked here
+    if ($('run-ckpt').value === runModelPath) $('run-ckpt').value = m.path;
+    runModelPath = m.path;
+    refreshCheckpoints().then(renderRun);
+  }
+  if (up && !m.loading && $('run-msg').textContent.startsWith('loading ')) $('run-msg').textContent = '';
+  // RUN drives the loaded model, so a pick that was never loaded blocks it (2026-12-25: two runs on the wrong one)
+  const picked = pickedCheckpoint(), adding = $('run-ckpt').value === ADD_NEW;
+  const unloaded = !up || m.loading || !m.path || !(picked || adding) || picked === m.path ? ''
+    : picked ? `${baseName(picked)} is picked but not loaded: press LOAD` : 'type a path and press LOAD, or pick the loaded model';
+  $('run-model-msg').textContent = m.error || unloaded;
+  $('run-model-msg').className = m.error || unloaded ? 'bad' : '';
   const idle = up && st.state === 'idle';
   $('run-load').disabled = !idle;
-  $('run-go').disabled = !idle || st.marty !== 'up' || !m.path;
+  $('run-go').disabled = !idle || st.marty !== 'up' || !m.path || !!unloaded;
   $('run-stop').disabled = !(up && (st.state === 'running' || st.state === 'homing'));
   // HOME is the station's own (what Back does), so it works with lab down; not over a run
   const active = up && (st.state === 'running' || st.state === 'homing');
   $('run-home').disabled = lost() || active;
   $('run-home').title = lost() ? 'no link to marty' : active ? 'STOP the run first' : '';
-  $('run-go').title = !up ? 'lab not answering' : st.marty !== 'up' ? "marty hasn't checked in" : !m.path ? 'load a model first' : '';
+  $('run-go').title = !up ? 'lab not answering' : st.marty !== 'up' ? "marty hasn't checked in" : !m.path ? 'load a model first' : unloaded;
   const r = up && st.run;
   $('run-now').textContent = r ? `#${r.id} “${r.text}”` : '—';
   const l = up && st.last;
@@ -698,7 +714,7 @@ async function runAction(path, body, msg) {
   await pollLab();
 }
 $('run-load').onclick = () => {
-  const path = $('run-ckpt').value === ADD_NEW ? $('run-path').value.trim() : $('run-ckpt').value;
+  const path = pickedCheckpoint();
   if (!path) { $('run-msg').textContent = 'type a path on lab first'; return; }
   runAction('load', { path }, `loading ${baseName(path)}…`);
 };
