@@ -73,7 +73,7 @@ class Calibration:
             return
         old = self.arm.calibration.get(j)
         if old is not None and not self.awaiting_confirm:
-            moved = abs(self.arm.raw_to_deg(j, raw, old['zero_raw']))
+            moved = abs(self.arm.raw_to_deg(j, raw, old['zero_raw'], old.get('table')))
             if moved > REZERO_CONFIRM_DEG:
                 print(f"CALIBRATE: joint {j} new zero is {moved:.1f} deg from the old one")
                 self.awaiting_confirm = True

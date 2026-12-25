@@ -45,6 +45,8 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
     return {
         'joint_pos': [None if math.isnan(p) else round(p, 1) for p in pos],
         'zeros': [cal[j]['zero_raw'] if j in cal else None for j in range(len(JOINT_NAMES))],
+        # joints whose angles go through an encoder table; recordings keep this with the zeros
+        'corrected': ['table' in cal.get(j, {}) for j in range(len(JOINT_NAMES))],
         'limits': [{'min': cal[j]['min_limit'], 'max': cal[j]['max_limit'], 'home': cal[j]['home'],
                     'slow': round(slow_zone_deg(j), 1)}
                    if j in cal else None for j in range(len(JOINT_NAMES))],

@@ -30,7 +30,7 @@ def home_problems(calibration, encoders, tolerance=FLASH_TOLERANCE_DEG):
         if encoders[j] < 0:
             problems.append(f"joint {j}: no encoder reading")
             continue
-        err = Arm.raw_to_deg(j, encoders[j], cal['zero_raw']) - cal['home']
+        err = Arm.raw_to_deg(j, encoders[j], cal['zero_raw'], cal.get('table')) - cal['home']
         if abs(err) > tolerance:
             problems.append(f"joint {j}: {err:+.1f} deg from home")
     return problems
