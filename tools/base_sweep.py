@@ -19,7 +19,7 @@ import time
 from core.robot import ACTION_SIGN, ENCODER_COUNTS, Arm, _table_deg
 
 BASE = 0
-STEPS_PER_DEG = 180    # estimated from the 2026-12-25 log; only sizes the moves, not the table
+STEPS_PER_DEG = 130.2  # measured with this tool, 2026-12-25; only sizes the moves, not the table
 HOP_DEG = 5            # stop this often to read the encoder at rest
 MAX_FROM_START_DEG = 115
 SPEED = 0.2            # normalized action, ~600 steps/s

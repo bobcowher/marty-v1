@@ -46,6 +46,8 @@ session = Session()
 start_check = lambda: start_error(robot, link.clients(), link.gripper_required())
 home_requester = None  # client that asked for the current homing, None if the pad did
 homes_completed = 0
+homes_failed = 0      # homings that gave up short of home
+home_error = None     # why the newest of those did
 loop_count = 0
 
 homing = False
@@ -147,9 +149,14 @@ while True:
             if home_action is None:
                 homing = False
                 home_requester = None
-                homes_completed += 1
                 robot.stop()
-                print(f"HOME: done, joint_pos={robot.joint_pos()}")
+                if robot.home_error:
+                    homes_failed += 1
+                    home_error = robot.home_error
+                    print(f"HOME: stopped, {home_error}, joint_pos={robot.joint_pos()}")
+                else:
+                    homes_completed += 1
+                    print(f"HOME: done, joint_pos={robot.joint_pos()}")
             else:
                 robot.step(home_action)
                 sent = robot.last_action
@@ -174,6 +181,7 @@ while True:
     if loop_count % STATE_EVERY == 0:
         dashboard.publish(dashboard_state(robot, calibration, pad_state, pad.name, sent, homing,
                                           link=link, session=session, homes_completed=homes_completed,
+                                          homes_failed=homes_failed, home_error=home_error,
                                           action_source=source if sent is not None else None, mover=mover))
 
     # Rate limit to prevent flooding serial

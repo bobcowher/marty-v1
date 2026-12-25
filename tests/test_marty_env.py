@@ -225,6 +225,15 @@ def test_go_home_returns_none_when_homed(env, robot):
     assert env.unwrapped.go_home(lambda: None) is None
 
 
+def test_go_home_says_why_homing_failed(env, robot):
+    robot.answer_home = False
+    threading.Timer(0.2, lambda: robot.update(homes_failed=1, home_error='no encoder reading on Elbow')).start()
+    start = time.monotonic()
+    with pytest.raises(RuntimeError, match='no encoder reading on Elbow'):
+        env.unwrapped.go_home()
+    assert time.monotonic() - start < 2.0  # not the whole homing timeout
+
+
 # ---- poses --------------------------------------------------------------------------------------
 def pose_env(robot):
     return make_env('live', host='127.0.0.1', client_name=NAME, state_port=robot.state_port,

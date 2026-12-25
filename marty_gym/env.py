@@ -55,11 +55,16 @@ class MartyEnv(gym.Env):
 
     def go_home(self, abort=lambda: None):
         """Home the arm and wait; None when home. abort() returning a reason stops waiting at
-        once and returns it: without our hellos main.py drops the homing within HOME_ALIVE_S."""
+        once and returns it: without our hellos main.py drops the homing within HOME_ALIVE_S.
+        RuntimeError saying why if main.py gives up short of home."""
         before = self.backend.homes_completed()
+        failed_before, _ = self.backend.homes_failed()
         self.backend.request_home()
         deadline = time.monotonic() + self.home_timeout_s
         while self.backend.homes_completed() <= before:
+            failed, why = self.backend.homes_failed()
+            if failed > failed_before:
+                raise RuntimeError(f"marty stopped homing: {why}")
             reason = abort()
             if reason:
                 return reason

@@ -367,3 +367,21 @@ def test_forward_shoulder_with_the_spinner_home_follows_the_normal_order():
     a = arm.home_action()
     assert np.sign(a[1]) == -robot.ACTION_SIGN[1]          # shoulder is next in HOME_ORDER anyway
     assert a[1] == pytest.approx(-robot.ACTION_SIGN[1] * robot.HOME_MAX_SPEED)  # all the way home, not to 20
+
+
+def test_homing_that_loses_an_encoder_says_so():
+    # 2026-12-25: with the wrist-rotate encoder out, homing gave up but was counted as done
+    cal = {1: {'zero_raw': 919, 'home': -25.1}, 4: {'zero_raw': 0, 'home': 0}}
+    arm = make_arm([-1, 919 + 286, -1, -1, -1], cal)
+    assert arm.home_action() is None
+    assert arm.home_error == 'no encoder reading on Wrist rotate'
+
+    arm.encoders[4] = 0
+    assert arm.home_action() is None
+    assert arm.home_error is None  # home for real
+
+
+def test_homing_with_nothing_calibrated_is_not_home():
+    arm = make_arm([-1] * 5, {})
+    assert arm.home_action() is None
+    assert arm.home_error == 'no joint has a saved zero'

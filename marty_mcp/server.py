@@ -170,12 +170,15 @@ class Station:
         if not reply.get('ok'):
             raise ToolError(f"The arm isn't going home: {reply.get('error', f'HTTP {status}')}")
         count = reply.get('homes_completed', before.get('homes_completed', 0))
+        failed = before.get('homes_failed', 0)
         started, deadline = False, time.monotonic() + HOME_TIMEOUT_S
         while time.monotonic() < deadline:
             self.sleep(POLL_S * 2)
             state = self.state()
             if state.get('homes_completed', 0) > count:
                 return "The arm is home."
+            if state.get('homes_failed', 0) > failed:
+                raise ToolError(f"The arm is NOT home. Homing stopped: {state.get('home_error')}.")
             if state.get('homing'):
                 started = True
             elif started:

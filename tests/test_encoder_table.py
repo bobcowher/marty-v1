@@ -13,7 +13,7 @@ from tools.base_sweep import build_table
 from tools.check_home import home_problems
 
 ZERO = 228  # marty's base, 2026-12-24
-STEPS_PER_DEG = 180.0
+STEPS_PER_DEG = 130.2  # marty's base, measured 2026-12-25
 
 
 def raw_at(deg):

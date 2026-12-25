@@ -244,6 +244,11 @@ class Marty:
     def homes_completed(self):
         return self.newest_state()[0].get('homes_completed', 0)
 
+    def homes_failed(self):
+        """(how many homings gave up short of home, why the newest did)."""
+        state = self.newest_state()[0]
+        return state.get('homes_failed', 0), state.get('home_error')
+
     def state_age_s(self):
         with self._lock:
             return math.inf if self._recv_t is None else time.monotonic() - self._recv_t

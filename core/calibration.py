@@ -7,7 +7,8 @@ Every prompt goes through `say`, so it can be printed, sent to the voice
 client, or spoken on the robot.
 """
 
-JOINT_NAMES = ['Base', 'Shoulder', 'Elbow', 'Wrist tilt', 'Wrist rotate']
+from core.robot import JOINT_NAMES
+
 ZERO_POSE = ['straight', 'vertical', 'rest', 'straight', 'straight']
 
 # A new zero this far from the saved one needs a second Start press

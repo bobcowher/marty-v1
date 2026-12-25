@@ -49,6 +49,9 @@ def main():
             time.sleep(0.02)
     finally:
         arm.stop()
+    if arm.home_error:
+        print(f"NOT home: {arm.home_error}")
+        return 1
     print("home: " + ", ".join(f"joint {j} {e:+.1f}" for j, e in sorted(errors(arm).items())))
     return 0
 

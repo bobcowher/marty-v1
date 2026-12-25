@@ -221,3 +221,10 @@ def test_state_says_which_joints_have_an_encoder_table(arm):
     arm.calibration[1] = {**arm.calibration[1], 'table': [[0, 0.0], [4000, 350.0]]}
     s = state(arm, Calibration(arm, say=lambda text: None))
     assert s['corrected'] == [False, True, False, False, False]
+
+
+def test_state_reports_failed_homings(arm):
+    calibration = Calibration(arm, say=lambda t: None)
+    s = state(arm, calibration, homes_failed=2, home_error='no encoder reading on Elbow')
+    assert s['homes_failed'] == 2 and s['home_error'] == 'no encoder reading on Elbow'
+    assert state(arm, calibration)['homes_failed'] == 0
