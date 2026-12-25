@@ -215,3 +215,9 @@ def test_handle_reads_and_sets_the_speaker_volume(arm):
     assert handle({'cmd': 'volume', 'level': 999}, cal, speaker=sp) == {
         'ok': False, 'error': 'volume must be a whole number 0-100'}
     assert handle({'cmd': 'volume'}, cal)['ok'] is False   # no speaker
+
+
+def test_state_says_which_joints_have_an_encoder_table(arm):
+    arm.calibration[1] = {**arm.calibration[1], 'table': [[0, 0.0], [4000, 350.0]]}
+    s = state(arm, Calibration(arm, say=lambda text: None))
+    assert s['corrected'] == [False, True, False, False, False]

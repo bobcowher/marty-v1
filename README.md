@@ -197,6 +197,12 @@ Two per-joint signs in `robot.py` connect the pieces. `ANGLE_SIGN` sets which wa
 | Wrist tilt | −90 | +90 | −51.9 |
 | Wrist rotate | −90 | +90 | 0 |
 
+**The base has an encoder table too.** Its encoder plate is bolted on slightly off-centre, so its raw angle ran up to ~20° wrong away from zero (2026-12-25). `table` in the base's `calibration.json` entry lists `[raw count, true degrees]`, and every base angle goes through it. Re-zeroing keeps it. If the encoder plate or magnet moves, measure it again: home the arm, then on the robot
+
+    systemctl --user stop marty && python -m tools.base_sweep; systemctl --user start marty
+
+You square the arm up at a real 90° on each side and the motor's step count fills in the rest. With a properly centred encoder, delete `table`.
+
 A joint without a saved zero has no limits or home (the base, until its encoder goes in). Home is the pose that sits well with gravity when power is off.
 
 The station (`station/app.py`, port 8090 on the station machine) is a separate process, so a fault there can't stall the control loop. `main.py` publishes state as JSON on ZMQ PUB 5557 at 25 Hz (joints, calibration, gripper, the pad's sticks and buttons, the command sent this loop, homing) and answers commands on ZMQ REP 5558: `{"cmd": "calibrate", "joint": j}`, `{"cmd": "home_gripper"}`, `{"cmd": "cancel"}`, `{"cmd": "set_task", ...}`, `{"cmd": "session", ...}`, and `{"cmd": "bt", "action": "devices|scan|pair|connect|forget", "mac": ...}` (Bluetooth jobs start at once and run on a worker thread; `devices` returns the job's result when it's done).

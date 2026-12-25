@@ -186,7 +186,8 @@ class DemoRecorder:
         state = self.info.get('state') or {}
         self.shard = DatasetShard(self.max_steps + self.done_steps + 1, session['task'],
                                   control_hz=self.env.control_hz, gripper_present=not self.no_gripper,
-                                  calibration={'zeros': state.get('zeros'), 'limits': state.get('limits')},
+                                  calibration={'zeros': state.get('zeros'), 'limits': state.get('limits'),
+                                               'corrected': state.get('corrected')},
                                   marty_commit=state.get('commit', ''), data_commit=self.data_commit,
                                   root=self.root)
         self.link_drops = 0
