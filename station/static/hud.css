@@ -126,6 +126,8 @@ main { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; min-
 .gauge .hub { fill: var(--cyan); }
 .gauge .big { font-size: 22px; margin-top: -4px; }
 .gauge button { margin-top: 6px; }
+#joint-alarm { padding: 8px 14px; border: 1px solid var(--red); background: #2a0a0e; color: var(--red); font-size: 18px; letter-spacing: .12em; text-align: center; text-shadow: 0 0 6px var(--red); }
+#joint-alarm[hidden] { display: none; }
 .gauge.off .big { color: var(--dim); text-shadow: none; font-size: 13px; letter-spacing: .1em; margin: 6px 0 4px; }
 .gauge.cal { border-color: var(--amber); box-shadow: inset 0 0 16px #ffd23f33; animation: pulse-border 1s ease-in-out infinite; }
 .gauge.cal .label { color: var(--amber); }

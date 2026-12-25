@@ -361,8 +361,35 @@ function renderGripper() {
   $('home-gripper').disabled = lost() || busy || !g || (S && S.calibrating !== null);
 }
 
+// ---- Joint alarm: a dead encoder, or a homing that gave up, on every tab ------------------
+const ALARM_HOLD_MS = 8000;  // an encoder that drops for a moment still gets seen
+const dropped = {};          // joint -> {why, at}: when it last had no reading
+let homesFailed = null, homeAlarmUntil = 0;
+function watchJoints(s) {
+  for (let j = 0; j < JOINTS.length; j++) {
+    if (s.limits[j] && !s.encoders_ok[j]) {
+      dropped[j] = { why: (s.encoder_status ? s.encoder_status[j] : 'no encoder').toUpperCase(), at: performance.now() };
+    }
+  }
+  const failed = s.homes_failed || 0;
+  if (homesFailed !== null && failed > homesFailed) homeAlarmUntil = performance.now() + ALARM_HOLD_MS;
+  homesFailed = failed;
+}
+function renderAlarm() {
+  const now = performance.now(), parts = [];
+  for (const [j, d] of Object.entries(dropped)) {
+    if (S && !S.encoders_ok[j]) parts.push(`${JOINTS[j].toUpperCase()}: ${d.why} - THE ARM CAN'T GO HOME`);
+    else if (now - d.at < ALARM_HOLD_MS) parts.push(`${JOINTS[j].toUpperCase()}: ${d.why} FOR A MOMENT`);
+  }
+  if (now < homeAlarmUntil && S.home_error) parts.push(`NOT HOME: ${S.home_error.toUpperCase()}`);
+  const text = lost() ? '' : parts.join('  //  '), bar = $('joint-alarm');
+  if (bar.textContent !== text) bar.textContent = text;  // only on a change, or a screen reader repeats it
+  bar.hidden = !text;
+}
+
 function render() {
   renderStatus();
+  renderAlarm();
   for (let j = 0; j < JOINTS.length; j++) renderGauge(j);
   renderPad();
   renderPrompt();
@@ -382,6 +409,7 @@ function onState(s) {
   }
   prevMessage = s.message;
   prevCalibrating = s.calibrating;
+  watchJoints(s);
   S = s;
   lastMsgAt = performance.now();
   msgCount++;
