@@ -29,12 +29,14 @@ def encoder_status(raw):
 
 
 def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=False, *,
-          link=None, session=None, action_source=None, homes_completed=0, mover=None):
+          link=None, session=None, action_source=None, homes_completed=0, homes_failed=0, home_error=None,
+          mover=None):
     """Everything the dashboard and clients see, JSON-serializable (None where unknown).
 
     action is what main.py sent the arm this loop (sticks, homing or a client), None when
     idle; action_source says which. homes_completed counts finished homings, so a client
-    that asked for one can tell it finished even if it never saw homing=True.
+    that asked for one can tell it finished even if it never saw homing=True. homes_failed
+    counts those that gave up short of home, home_error saying why the newest did.
     """
     pos = arm.joint_pos()
     cal = arm.calibration
@@ -66,6 +68,8 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
         'session': session.state() if session else None,
         'action_source': action_source,
         'homes_completed': homes_completed,
+        'homes_failed': homes_failed,
+        'home_error': home_error,
         **(mover.state() if mover else {}),
         't': time.monotonic(),  # same clock as camera frames, for pairing them
     }

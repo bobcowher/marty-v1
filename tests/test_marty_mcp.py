@@ -31,6 +31,7 @@ class Bench:
         self.poses_asked = []
         self.reason = lambda name, offset: None
         self.hold = False
+        self.home_hook = None  # instead of getting home
         self.lab = {'state': 'idle', 'run': None, 'last': None}
         self.model = {'path': '/models/pick.pth', 'loading': None, 'error': None, 'chunk_size': 16}
         self.ckpts = [{'name': n, 'path': f'{d}/{n}', 'size': 54_700_000, 'modified': 1797890000.0 - i}
@@ -62,6 +63,8 @@ class Bench:
         return {'status': 'failed' if why else 'done', 'reason': why}
 
     def home(self):
+        if self.home_hook:
+            return self.home_hook()
         self.homes += 1
         threading.Timer(0.3, self.publish).start()
 
@@ -180,6 +183,14 @@ def test_list_poses_and_go_home(bench):
     assert 'forward: base 0, shoulder 20' in text(call(bench, 'list_poses'))
     r = call(bench, 'go_home')
     assert not r.is_error and 'home' in text(r) and bench.homes == 1
+
+
+def test_go_home_reports_a_failed_homing(bench):
+    def fail():
+        threading.Timer(0.2, lambda: bench.publish(homes_failed=1, home_error='no encoder reading on Elbow')).start()
+    bench.home_hook = fail
+    r = call(bench, 'go_home')
+    assert r.is_error and 'no encoder reading on Elbow' in text(r)
 
 
 def test_a_task_can_be_run_followed_and_stopped(bench):

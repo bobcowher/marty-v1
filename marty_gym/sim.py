@@ -1,7 +1,7 @@
 """The sim backend: marty in MuJoCo, once a model exists.
 
 Contract it has to meet so a policy can't tell it from LiveBackend (same methods:
-send, hello, send_session, request_home, observe, homes_completed, state_age_s, close):
+send, hello, send_session, request_home, observe, homes_completed, homes_failed, state_age_s, close):
 
 - Actions are main.py's: 6 values in -1..1, [base, shoulder, elbow, tilt, spinner,
   gripper], velocity-like. Map them to joint speed with core.robot's step-delay curve

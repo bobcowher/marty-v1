@@ -12,6 +12,7 @@ from core.gripper import Gripper
 
 CALIBRATION_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'calibration.json')
 ENCODER_COUNTS = 4096
+JOINT_NAMES = ['Base', 'Shoulder', 'Elbow', 'Wrist tilt', 'Wrist rotate']
 
 # Raw encoder counts -> degrees, chosen so forward of vertical is positive.
 # Shoulder: raw reading rises as the arm goes back, so -1 (calibration, 2026-10-19).
@@ -149,6 +150,7 @@ def slow_zone_deg(j):
 
 
 class Arm():
+    home_error = None  # why the last home_action() gave up short of home, None if it didn't
 
     def __init__(self, serial_interface=None) -> None:
         # Controls -
@@ -332,7 +334,8 @@ class Arm():
         return bool(homed) and not any(math.isnan(pos[j]) for j in homed)
 
     def home_action(self):
-        """Action that moves one joint toward home and opens the gripper, or None once done.
+        """Action that moves one joint toward home and opens the gripper, or None once done
+        or given up: then home_error says why.
 
         Joints go one at a time in HOME_ORDER; joints without a home are skipped.
         The gripper opens alongside (it can't hit anything by opening).
@@ -367,14 +370,16 @@ class Arm():
         return GRIPPER_OPEN
 
     def _joint_home_action(self):
+        self.home_error = None
         homed = {j: cal for j, cal in self.calibration.items() if 'home' in cal}
         if not homed:
+            self.home_error = "no joint has a saved zero"
             return None
 
         pos = self.joint_pos()
         for j in homed:
             if math.isnan(pos[j]):
-                print(f"No encoder reading on joint {j} - homing stopped")
+                self.home_error = f"no encoder reading on {JOINT_NAMES[j]}"
                 return None
 
         spinner_off = 4 in homed and abs(homed[4]['home'] - pos[4]) > HOME_TOLERANCE_DEG
