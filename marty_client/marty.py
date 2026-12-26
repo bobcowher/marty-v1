@@ -27,7 +27,7 @@ RATE_WINDOW = 30     # frame arrivals used for frame_rate()
 NOT_RESPONDING = {'ok': False, 'error': 'main.py not responding'}
 
 
-HEARTBEAT_IVL_MS = 1000     # receive-only sockets ping marty this often...
+HEARTBEAT_IVL_MS = 1000     # state, camera and control sockets ping marty this often...
 HEARTBEAT_TIMEOUT_MS = 3000 # ...and redial when no reply comes for this long
 
 
@@ -40,12 +40,33 @@ def subscriber(ctx, addr, rcvhwm=None):
     s = ctx.socket(zmq.SUB)
     s.setsockopt(zmq.SUBSCRIBE, b'')
     s.setsockopt(zmq.LINGER, 0)
-    s.setsockopt(zmq.HEARTBEAT_IVL, HEARTBEAT_IVL_MS)
-    s.setsockopt(zmq.HEARTBEAT_TIMEOUT, HEARTBEAT_TIMEOUT_MS)
+    _redial_when_silent(s)
     if rcvhwm is not None:
         s.setsockopt(zmq.RCVHWM, rcvhwm)
     s.connect(addr)
     return s
+
+
+def control_pusher(ctx, addr):
+    """A PUSH socket to main.py's control port at addr, that redials a dead link.
+
+    A PUSH does send, but TCP retries an unanswered send for many minutes before giving up:
+    marty's Wi-Fi address changed and the station showed live joints it couldn't command
+    (2026-12-25)."""
+    s = ctx.socket(zmq.PUSH)
+    s.setsockopt(zmq.LINGER, 0)
+    s.setsockopt(zmq.SNDHWM, 10)
+    # Queue nothing while main.py is unreachable: a backlog of stale actions
+    # delivered on reconnect would move the arm on commands nobody is giving now
+    s.setsockopt(zmq.IMMEDIATE, 1)
+    _redial_when_silent(s)
+    s.connect(addr)
+    return s
+
+
+def _redial_when_silent(s):
+    s.setsockopt(zmq.HEARTBEAT_IVL, HEARTBEAT_IVL_MS)
+    s.setsockopt(zmq.HEARTBEAT_TIMEOUT, HEARTBEAT_TIMEOUT_MS)
 
 
 _request_contexts = {}   # addr -> zmq context
@@ -116,13 +137,7 @@ class Marty:
         self._command_addr = f"tcp://{host}:{command_port}"
         ctx = zmq.Context.instance()
         self._sub = subscriber(ctx, f"tcp://{host}:{state_port}")
-        self._push = ctx.socket(zmq.PUSH)
-        self._push.setsockopt(zmq.LINGER, 0)
-        self._push.setsockopt(zmq.SNDHWM, 10)
-        # Queue nothing while main.py is unreachable: a backlog of stale actions
-        # delivered on reconnect would move the arm on commands nobody is giving now
-        self._push.setsockopt(zmq.IMMEDIATE, 1)
-        self._push.connect(f"tcp://{host}:{control_port}")
+        self._push = control_pusher(ctx, f"tcp://{host}:{control_port}")
         self._cam = subscriber(ctx, f"tcp://{host}:{camera_port}", rcvhwm=2)
         # From the clock, not 0: a new connection under the same name must never match an answer
         # to the last one's request (a pose's old 'done' read as having arrived, 2026-12-19)
