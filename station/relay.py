@@ -16,6 +16,7 @@ import threading
 
 import zmq
 
+from marty_client.marty import control_pusher
 from marty_gym import protocol
 from marty_gym.camera import encode
 
@@ -50,12 +51,7 @@ class MartyRelay:
                     sock.bind(f'tcp://*:{port}')
                 self.ports[name] = port
             # Control to marty on a PUSH of our own: the station's tick thread owns its PUSH
-            self._push = self.context.socket(zmq.PUSH)
-            self._push.setsockopt(zmq.LINGER, 0)
-            self._push.setsockopt(zmq.SNDHWM, 10)
-            # As Marty's: queue nothing while marty is unreachable, so no stale actions on reconnect
-            self._push.setsockopt(zmq.IMMEDIATE, 1)
-            self._push.connect(f'tcp://{robot}:{robot_control_port}')
+            self._push = control_pusher(self.context, f'tcp://{robot}:{robot_control_port}')
         except zmq.ZMQError:
             self._close_sockets()
             raise
