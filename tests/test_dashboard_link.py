@@ -217,10 +217,8 @@ def test_handle_reads_and_sets_the_speaker_volume(arm):
     assert handle({'cmd': 'volume'}, cal)['ok'] is False   # no speaker
 
 
-def test_state_says_which_joints_have_an_encoder_table(arm):
-    arm.calibration[1] = {**arm.calibration[1], 'table': [[0, 0.0], [4000, 350.0]]}
-    s = state(arm, Calibration(arm, say=lambda text: None))
-    assert s['corrected'] == [False, True, False, False, False]
+def test_state_says_no_joint_is_corrected_by_a_table(arm):
+    assert state(arm, Calibration(arm, say=lambda text: None))['corrected'] == [False] * 5
 
 
 def test_state_reports_failed_homings(arm):

@@ -84,25 +84,10 @@ FASTEST_DELAY_US = 200
 
 
 
-def _derive(joint, zero_raw, table=None):
-    """A joint's calibration entry: its zero plus the fixed range and home, and its encoder
-    table if it has one."""
+def _derive(joint, zero_raw):
+    """A joint's calibration entry: its zero plus the fixed range and home."""
     lo, hi, home = JOINT_RANGES[joint]
-    entry = {'zero_raw': zero_raw, 'min_limit': lo, 'max_limit': hi, 'home': home}
-    return entry if table is None else {**entry, 'table': table}
-
-
-def _table_deg(table, raw):
-    """The table's angle for a raw reading; past its ends, plain encoder degrees carry on.
-
-    table is [[raw, degrees], ...] with raw rising, counted on past 0 and 4095 rather than
-    wrapped (tools/base_sweep.py)."""
-    raws, degs = zip(*table)
-    middle = (raws[0] + raws[-1]) / 2
-    raw = (raw - middle + ENCODER_COUNTS / 2) % ENCODER_COUNTS - ENCODER_COUNTS / 2 + middle
-    inside = min(max(raw, raws[0]), raws[-1])
-    beyond = math.copysign(360.0 / ENCODER_COUNTS, degs[-1] - degs[0]) * (raw - inside)
-    return float(np.interp(inside, raws, degs)) + beyond
+    return {'zero_raw': zero_raw, 'min_limit': lo, 'max_limit': hi, 'home': home}
 
 
 def step_delays_us(magnitudes):
@@ -187,8 +172,7 @@ class Arm():
         self.encoders = [-1, -1, -1, -1, -1]
 
         # {joint: {'zero_raw', 'home', 'min_limit', 'max_limit'}}, angles in degrees;
-        # only zero_raw is saved, the rest comes from JOINT_RANGES. The base also has a
-        # 'table' of [raw, true degrees], as its encoder is off-centre (2026-12-25)
+        # only zero_raw is saved, the rest comes from JOINT_RANGES
         self.calibration = self.load_calibration()
 
         # The joint being calibrated jogs without soft limits; the rest stay limited
@@ -310,10 +294,8 @@ class Arm():
         self.position = [0, 0, 0, 0, 0, 90]
 
     @staticmethod
-    def raw_to_deg(joint, raw, zero_raw, table=None):
-        """Degrees from zero, wrapped to [-180, 180); through the joint's encoder table if it has one."""
-        if table is not None:
-            return _table_deg(table, raw) - _table_deg(table, zero_raw)
+    def raw_to_deg(joint, raw, zero_raw):
+        """Degrees from zero, wrapped to [-180, 180)."""
         counts = (raw - zero_raw + ENCODER_COUNTS // 2) % ENCODER_COUNTS - ENCODER_COUNTS // 2
         return ANGLE_SIGN[joint] * counts * 360.0 / ENCODER_COUNTS
 
@@ -323,7 +305,7 @@ class Arm():
         pos = [math.nan] * 5
         for j, cal in self.calibration.items():
             if self.encoders[j] >= 0:
-                pos[j] = self.raw_to_deg(j, self.encoders[j], cal['zero_raw'], cal.get('table'))
+                pos[j] = self.raw_to_deg(j, self.encoders[j], cal['zero_raw'])
         return pos
 
     def ready_to_home(self):
@@ -495,17 +477,15 @@ class Arm():
                 # Under the new sign its limits and home would be ~60 deg off.
                 print("CALIBRATION: elbow entry is the old format - ignoring it, recalibrate the elbow")
                 continue
-            calibration[j] = _derive(j, cal['zero_raw'], cal.get('table'))
+            calibration[j] = _derive(j, cal['zero_raw'])
         return calibration
 
     def save_calibration(self, captured):
-        """Merge captured zeros (and tables) into the calibration; the file stores only those.
-        A new zero keeps the joint's table: the table is by raw reading, so it still holds."""
+        """Merge captured zeros into the calibration; the file stores only zeros."""
         for j, cal in captured.items():
-            table = cal.get('table', self.calibration.get(j, {}).get('table'))
-            self.calibration[j] = _derive(j, cal['zero_raw'], table)
+            self.calibration[j] = _derive(j, cal['zero_raw'])
         with open(CALIBRATION_FILE, 'w') as f:
-            json.dump({str(j): {k: cal[k] for k in ('zero_raw', 'table') if k in cal}
+            json.dump({str(j): {'zero_raw': cal['zero_raw']}
                        for j, cal in sorted(self.calibration.items())},
                       f, indent=2)
 
