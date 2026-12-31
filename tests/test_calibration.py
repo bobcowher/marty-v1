@@ -385,3 +385,14 @@ def test_homing_with_nothing_calibrated_is_not_home():
     arm = make_arm([-1] * 5, {})
     assert arm.home_action() is None
     assert arm.home_error == 'no joint has a saved zero'
+
+
+def test_a_leftover_encoder_table_is_ignored_and_not_saved_again(tmp_path, monkeypatch):
+    """The base had a table until 2026-12-30; an old calibration.json must not bring it back."""
+    path = tmp_path / 'calibration.json'
+    monkeypatch.setattr(robot, 'CALIBRATION_FILE', str(path))
+    path.write_text('{"0": {"zero_raw": 100, "table": [[0, 0.0], [4000, 90.0]]}}')
+    arm = make_arm([1124, -1, -1, -1, -1], Arm.load_calibration())
+    assert arm.joint_pos()[0] == pytest.approx(90.0)
+    arm.save_calibration({1: {'zero_raw': 943}})
+    assert path.read_text().count('table') == 0
