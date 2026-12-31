@@ -20,6 +20,7 @@ CONFIRM_REZERO = "That is far from the old zero. Press Start again to confirm"
 GRIPPER_HOMING = "Homing gripper"
 GRIPPER_HOMED = "Gripper homed"
 GRIPPER_FAILED = "Gripper homing failed. Gripper locked"
+BASE_SLIP = "The base sensor has moved. Recording is blocked"  # core/sensor_watch.py
 MOVING = "Moving"  # core/poses.py, before a move to a saved pose
 
 
@@ -29,7 +30,7 @@ def prompt(joint):
 
 # Everything main.py can say, so the voice can render it ahead of time
 PHRASES = [prompt(j) for j in range(len(JOINT_NAMES))] + [
-    SAVED, CANCELLED, CONFIRM_REZERO, GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED, MOVING]
+    SAVED, CANCELLED, CONFIRM_REZERO, GRIPPER_HOMING, GRIPPER_HOMED, GRIPPER_FAILED, BASE_SLIP, MOVING]
 
 
 class Calibration:

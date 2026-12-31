@@ -24,8 +24,8 @@ TRANSITIONS = {
 }
 
 
-def start_error(arm, clients, gripper_required):
-    """Why a demo can't start now, or None."""
+def start_error(arm, clients, gripper_required, slip=None):
+    """Why a demo can't start now, or None. slip: core.sensor_watch's, None while the base sensor is fine."""
     if not clients:
         return "no recorder connected"
     pos = arm.joint_pos()
@@ -34,6 +34,8 @@ def start_error(arm, clients, gripper_required):
             return f"{name} has no reading or zero"
     if gripper_required and (arm.gripper is None or arm.gripper.limits is None):
         return "gripper not homed"
+    if slip:
+        return "the base sensor moved: check the marks, then dismiss the alarm"
     return None
 
 

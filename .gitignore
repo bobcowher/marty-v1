@@ -3,6 +3,7 @@ CLAUDE.md
 *.log
 
 calibration.json
+sensor_slip.json
 poses.json*
 docs/superpowers/
 
