@@ -53,6 +53,8 @@ TILT_SPINNER_CLEARANCE_DEG = 10.0
 SHOULDER_SPINNER_CLEARANCE_DEG = 20.0
 
 HOME_TOLERANCE_DEG = 1.0
+HOMING_GAP_S = 0.5       # no homing step for this long: the next one starts a new homing
+SPINNER_SETTLE_S = 0.3   # a corrected spinner must read home this long (its reading lags ~0.2 s)
 HOME_SLOW_DEG = 10.0     # start slowing down this far from home
 HOME_MIN_SPEED = 0.15    # normalized action, ~5 deg/s on the shoulder
 HOME_MAX_SPEED = 0.5     # ~8 deg/s on the shoulder
@@ -366,7 +368,25 @@ class Arm():
                 self.home_error = f"no encoder reading on {JOINT_NAMES[j]}"
                 return None
 
-        spinner_off = 4 in homed and abs(homed[4]['home'] - pos[4]) > HOME_TOLERANCE_DEG
+        # The spinner is corrected once per homing: finish it, then move on and never go back
+        # to it, even if it gets knocked (Robert 2026-12-31). A reading flickering across the
+        # tolerance used to make the elbow lift and lower for minutes. Home at the start is
+        # done at once; after a correction it has to stay home for SPINNER_SETTLE_S.
+        now = getattr(self, 'clock', time.monotonic)()
+        if now - getattr(self, '_homing_at', -math.inf) > HOMING_GAP_S:
+            self._spinner_done, self._spinner_home_since = False, -math.inf
+        self._homing_at = now
+        spinner_off = False
+        if 4 in homed and not self._spinner_done:
+            spinner_off = abs(homed[4]['home'] - pos[4]) > HOME_TOLERANCE_DEG
+            if spinner_off:
+                self._spinner_home_since = None
+            elif self._spinner_home_since is None:
+                self._spinner_home_since = now
+            if not spinner_off:
+                if now - self._spinner_home_since < SPINNER_SETTLE_S:
+                    return np.zeros(6)  # hold still until the reading has caught up
+                self._spinner_done = True
         if spinner_off and 1 in homed and pos[1] > SHOULDER_SPINNER_CLEARANCE_DEG:
             # Back, lifting the gripper off the table; shoulder goes on home later in HOME_ORDER
             return self._move_toward_home(1, SHOULDER_SPINNER_CLEARANCE_DEG - pos[1])
@@ -383,7 +403,7 @@ class Arm():
             return action
 
         for j in HOME_ORDER:
-            if j not in homed:
+            if j not in homed or (j == 4 and self._spinner_done):
                 continue
             err = homed[j]['home'] - pos[j]
             if abs(err) <= HOME_TOLERANCE_DEG:

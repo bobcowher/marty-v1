@@ -396,3 +396,84 @@ def test_a_leftover_encoder_table_is_ignored_and_not_saved_again(tmp_path, monke
     assert arm.joint_pos()[0] == pytest.approx(90.0)
     arm.save_calibration({1: {'zero_raw': 943}})
     assert path.read_text().count('table') == 0
+
+
+# 2026-12-31: the spinner rested on homing's 1 deg line and its reading flickered across it,
+# so homing lifted the elbow to clear the spinner, then brought it home, several times a
+# second for minutes. The spinner is now corrected once per homing (Robert): once it has
+# read home, homing moves on and never goes back to it, even if it gets knocked.
+ON_THE_LINE, OVER_THE_LINE = 11, 13      # raw counts: 0.97 and 1.14 deg
+
+
+def homing_arm(elbow_deg, spinner_raw):
+    arm = make_arm([-1, -1, round(3875 + elbow_deg * DEG) % 4096, -1, spinner_raw], ELBOW_SPINNER_CAL)
+    arm.now = 0.0
+    arm.clock = lambda: arm.now
+    return arm
+
+
+def next_home_action(arm, spinner_raw, dt=0.02):
+    arm.now += dt
+    arm.encoders[4] = spinner_raw
+    return arm.home_action()
+
+
+def simulate_homing(elbow_deg, spinner_deg, flicker_deg=0.0, latency_s=0.2, seconds=60, dt=0.02):
+    """Home a simulated elbow and spinner with late encoders; the spinner's reading alternates
+    by flicker_deg every 0.1 s. Returns (elbow directions, final spinner angle, finished)."""
+    arm = homing_arm(elbow_deg, 0)
+    true, history, ways = {2: elbow_deg, 4: spinner_deg}, [], []
+    for i in range(int(seconds / dt)):
+        history.append(dict(true))
+        seen = history[max(0, len(history) - 1 - round(latency_s / dt))]
+        noise = flicker_deg if i // 5 % 2 == 0 else 0
+        arm.encoders[2] = round(3875 + robot.ANGLE_SIGN[2] * seen[2] * DEG) % 4096
+        arm.encoders[4] = round(robot.ANGLE_SIGN[4] * (seen[4] + noise) * DEG) % 4096
+        arm.now += dt
+        a = arm.home_action()
+        if a is None:
+            return ways, true[4], True
+        if a[2]:
+            ways.append(np.sign(a[2]) * robot.ACTION_SIGN[2])
+        true[2] += np.sign(a[2]) * robot.ACTION_SIGN[2] * abs(a[2]) * 33 * dt    # ~5 deg/s at 0.15
+        true[4] += np.sign(a[4]) * robot.ACTION_SIGN[4] * robot.joint_speed_deg_s(4, abs(a[4])) * dt
+    return ways, true[4], False
+
+
+def test_a_spinner_flickering_on_the_home_line_cannot_bounce_the_elbow():
+    ways, _, finished = simulate_homing(5.5, -0.97, flicker_deg=-0.17)
+    assert finished
+    assert ways[0] > 0 > ways[-1]
+    assert sum(x != y for x, y in zip(ways, ways[1:])) == 1   # out to clear the spinner, then home
+
+
+@pytest.mark.parametrize('start', [90, 30, 5, -5, -60])
+def test_a_spinner_that_coasts_past_home_is_brought_back(start):
+    _, spinner, finished = simulate_homing(robot.ELBOW_SPINNER_CLEARANCE_DEG + 2, start)
+    assert finished and abs(spinner) <= robot.HOME_TOLERANCE_DEG + 0.1
+
+
+def test_a_spinner_knocked_after_it_was_home_does_not_stop_homing():
+    arm = homing_arm(5.5, 0)
+    assert np.sign(next_home_action(arm, 0)[2]) == -robot.ACTION_SIGN[2]
+    a = next_home_action(arm, 300)                            # knocked 26 deg
+    assert a[4] == 0 and np.sign(a[2]) == -robot.ACTION_SIGN[2]
+    arm.encoders[2] = 3875                                    # elbow gets to rest
+    assert next_home_action(arm, 300) is None
+    assert arm.home_error is None
+
+
+def test_a_spinner_off_home_is_corrected_until_it_reads_home():
+    arm = homing_arm(robot.ELBOW_SPINNER_CLEARANCE_DEG + 1, 300)
+    for raw in (300, 200, 100, OVER_THE_LINE):
+        a = next_home_action(arm, raw)
+        assert a[4] != 0 and a[2] == 0
+    assert not any(next_home_action(arm, ON_THE_LINE))        # home: hold still while it settles
+    assert next_home_action(arm, ON_THE_LINE, dt=robot.SPINNER_SETTLE_S + 0.01)[2] != 0   # then the elbow
+
+
+def test_the_next_homing_corrects_the_spinner_again():
+    arm = homing_arm(robot.ELBOW_SPINNER_CLEARANCE_DEG + 1, 0)
+    assert next_home_action(arm, 0)[4] == 0
+    a = next_home_action(arm, 300, dt=robot.HOMING_GAP_S + 0.1)
+    assert a[4] != 0 and a[2] == 0
