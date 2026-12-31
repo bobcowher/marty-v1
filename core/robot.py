@@ -135,6 +135,7 @@ def slow_zone_deg(j):
 
 
 class Arm():
+    states_read = 0  # STATE lines with encoders so far, so a watcher can tell a new one
     home_error = None  # why the last home_action() gave up short of home, None if it didn't
 
     def __init__(self, serial_interface=None) -> None:
@@ -270,6 +271,7 @@ class Arm():
                         self.position = [int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]), int(parts[5]), int(parts[6])]
                     if len(parts) >= 12:
                         self.encoders = [int(p) for p in parts[7:12]]
+                        self.states_read += 1
             except:
                 pass  # Ignore decode errors
 

@@ -30,7 +30,7 @@ def encoder_status(raw):
 
 def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=False, *,
           link=None, session=None, action_source=None, homes_completed=0, homes_failed=0, home_error=None,
-          mover=None):
+          mover=None, watch=None):
     """Everything the dashboard and clients see, JSON-serializable (None where unknown).
 
     action is what main.py sent the arm this loop (sticks, homing or a client), None when
@@ -51,6 +51,8 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
         # no angle goes through an encoder table any more; recordings from 2026-12-25 say True
         # for the base, so this stays to tell them apart
         'corrected': [False] * len(JOINT_NAMES),
+        'motor_steps': [int(p) for p in arm.position[:5]],  # since the Mega last reset
+        'base_slip': watch.slip if watch else None,  # core/sensor_watch.py
         'limits': [{'min': cal[j]['min_limit'], 'max': cal[j]['max_limit'], 'home': cal[j]['home'],
                     'slow': round(slow_zone_deg(j), 1)}
                    if j in cal else None for j in range(len(JOINT_NAMES))],
@@ -76,17 +78,24 @@ def state(arm, calibration, pad_state=None, pad_name=None, action=None, homing=F
     }
 
 
-def handle(cmd, calibration, session=None, start_check=lambda: None, bt=None, speaker=None, mover=None):
+def handle(cmd, calibration, session=None, start_check=lambda: None, bt=None, speaker=None, mover=None,
+           watch=None):
     """Run one dashboard command; {'ok': True} or {'ok': False, 'error': ...}.
 
     bt commands ({'cmd': 'bt', 'action': ..., 'mac': ...}) go to a BtWorker, which never
     blocks: 'devices' answers with its snapshot, the rest start a job.
     volume ({'cmd': 'volume'[, 'level': percent]}) reads or sets the speaker (core.speaker),
     which also never blocks.
-    pose_moves.COMMANDS save and delete poses and set the rules for moving to them."""
+    pose_moves.COMMANDS save and delete poses and set the rules for moving to them.
+    clear_slip dismisses the base sensor alarm."""
     name = cmd.get('cmd')
     if name in pose_moves.COMMANDS:
         return mover.command(cmd) if mover else {'ok': False, 'error': 'no poses'}
+    if name == 'clear_slip':
+        if watch is None:
+            return {'ok': False, 'error': 'the base sensor is not watched'}
+        watch.clear()
+        return {'ok': True}
     if name == 'volume':
         if speaker is None:
             return {'ok': False, 'error': 'no speaker'}

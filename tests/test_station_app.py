@@ -549,3 +549,9 @@ def test_a_run_says_who_asked():
     client.post('/api/vla/run', json={'text': 'pick up the cube', 'source': 'agent'})
     client.post('/api/vla/run', json={'text': 'pick up the cube', 'source': 'someone'})
     assert [m['source'] for m in sent] == ['agent', 'station']
+
+
+def test_dismissing_the_base_sensor_alarm_goes_to_marty():
+    marty, client = app_with()
+    assert client.post('/api/clear_slip').get_json() == {'ok': True}
+    assert marty.received == [{'cmd': 'clear_slip'}]

@@ -258,6 +258,10 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
             return jsonify({'ok': False, 'error': str(e)}), 409
         return jsonify({'ok': True})
 
+    @app.post('/api/clear_slip')
+    def clear_slip():
+        return send({'cmd': 'clear_slip'})
+
     @app.post('/api/cancel')
     def cancel():
         return send({'cmd': 'cancel'})

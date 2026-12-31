@@ -197,6 +197,8 @@ Two per-joint signs in `robot.py` connect the pieces. `ANGLE_SIGN` sets which wa
 | Wrist tilt | −90 | +90 | −51.9 |
 | Wrist rotate | −90 | +90 | 0 |
 
+**The base sensor is watched.** Its mount is held by four bolts, so `core/sensor_watch.py` compares it with the base motor: a reading that moves more than 2° while the motor is still means the sensor (or the base) shifted. marty says so, the station shows a red bar, and new demos are refused until you press DISMISS or zero the base again; a demo it happened in is saved with `base_slip` in its `calibration`. Policy runs and driving aren't affected. The alarm is kept in `sensor_slip.json`, so it survives a restart.
+
 A joint without a saved zero has no limits or home (the base, until its encoder goes in). Home is the pose that sits well with gravity when power is off.
 
 The station (`station/app.py`, port 8090 on the station machine) is a separate process, so a fault there can't stall the control loop. `main.py` publishes state as JSON on ZMQ PUB 5557 at 25 Hz (joints, calibration, gripper, the pad's sticks and buttons, the command sent this loop, homing) and answers commands on ZMQ REP 5558: `{"cmd": "calibrate", "joint": j}`, `{"cmd": "home_gripper"}`, `{"cmd": "cancel"}`, `{"cmd": "set_task", ...}`, `{"cmd": "session", ...}`, and `{"cmd": "bt", "action": "devices|scan|pair|connect|forget", "mac": ...}` (Bluetooth jobs start at once and run on a worker thread; `devices` returns the job's result when it's done).

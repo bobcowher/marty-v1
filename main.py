@@ -9,12 +9,13 @@ from pygame_controllers import Pad
 
 from core.bluetooth import Bluetooth
 from core.bt_worker import BtWorker
-from core.calibration import Calibration
+from core.calibration import BASE_SLIP, Calibration
 from core.control_link import ControlLink, arbitrate
 from core.controller import action_from, on_disconnect, presses
 from core.dashboard_link import DashboardLink, handle, state as dashboard_state
 from core.poses import PoseMover, PoseStore, busy_reason, interruption
 from core.robot import Arm
+from core.sensor_watch import SensorWatch
 from core.session import Session, start_error
 from core.speaker import Speaker
 from voice.link import VoicePublisher
@@ -43,7 +44,8 @@ STATE_EVERY = 1  # publish state every loop (50 Hz): clients step at 20 Hz and w
 # Clients (envs, recorders) on PULL 5560, and the demo-recording session
 link = ControlLink()
 session = Session()
-start_check = lambda: start_error(robot, link.clients(), link.gripper_required())
+watch = SensorWatch()  # a base reading that moves with the motor still blocks new demos
+start_check = lambda: start_error(robot, link.clients(), link.gripper_required(), watch.slip)
 home_requester = None  # client that asked for the current homing, None if the pad did
 homes_completed = 0
 homes_failed = 0      # homings that gave up short of home
@@ -62,6 +64,9 @@ while True:
 
     # Drain STATE every pass so the serial buffer never fills while sticks are idle
     robot.get_position()
+    if watch.update(robot.states_read, robot.position[0], robot.encoders[0],
+                    robot.calibration.get(0, {}).get('zero_raw'), time.monotonic()):
+        voice.say(BASE_SLIP)
 
     pad_state = pad.read()
     if boot_home_pending and robot.ready_to_home():
@@ -109,7 +114,7 @@ while True:
             mover.start(msg, busy_reason(msg['client'], homing, calibration.active, session.phase, link.driver()))
 
     if dashboard.poll(lambda cmd: handle(cmd, calibration, session, start_check, bt=bt, speaker=speaker,
-                                         mover=mover)):
+                                         mover=mover, watch=watch)):
         # Gripper homing blocked for seconds; presses made while waiting are
         # stale (a stale Start would lock a zero)
         pad.clear_presses()
@@ -182,7 +187,7 @@ while True:
         dashboard.publish(dashboard_state(robot, calibration, pad_state, pad.name, sent, homing,
                                           link=link, session=session, homes_completed=homes_completed,
                                           homes_failed=homes_failed, home_error=home_error,
-                                          action_source=source if sent is not None else None, mover=mover))
+                                          action_source=source if sent is not None else None, mover=mover, watch=watch))
 
     # Rate limit to prevent flooding serial
     elapsed = time.time() - loop_start

@@ -9,6 +9,7 @@ from pygame_controllers import BUTTONS, State
 
 from core import robot
 from core.calibration import Calibration
+from core.sensor_watch import SensorWatch
 from core.dashboard_link import DashboardLink, handle, state
 from test_calibration import make_arm
 
@@ -226,3 +227,16 @@ def test_state_reports_failed_homings(arm):
     s = state(arm, calibration, homes_failed=2, home_error='no encoder reading on Elbow')
     assert s['homes_failed'] == 2 and s['home_error'] == 'no encoder reading on Elbow'
     assert state(arm, calibration)['homes_failed'] == 0
+
+
+def test_state_and_dismissal_of_a_slipped_base_sensor(arm, tmp_path):
+    cal = Calibration(arm, say=lambda text: None)
+    arm.position = [130, 2, 3, 4, 5, 90]
+    s = state(arm, cal)
+    assert s['motor_steps'] == [130, 2, 3, 4, 5] and s['base_slip'] is None
+    watch = SensorWatch(str(tmp_path / 'slip.json'))
+    watch.slip = {'moved': 8.0, 'at': '2026-12-30 23:00:00'}
+    assert json.loads(json.dumps(state(arm, cal, watch=watch)))['base_slip'] == watch.slip
+    assert handle({'cmd': 'clear_slip'}, cal, watch=watch) == {'ok': True}
+    assert watch.slip is None
+    assert handle({'cmd': 'clear_slip'}, cal)['ok'] is False

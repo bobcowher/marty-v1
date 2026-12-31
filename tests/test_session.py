@@ -81,3 +81,11 @@ def test_fumble_toggles_in_recording_and_resets_on_start():
     s.command('discard')
     s.command('start')
     assert s.fumble is False and s.episode == 2
+
+
+def test_a_slipped_base_sensor_blocks_a_new_demo_only():
+    clients = [{'name': 'r'}]
+    assert 'base sensor' in start_error(all_calibrated(), clients, False, slip={'moved': 8.0, 'at': 'x'})
+    s = started()
+    for cmd in ('done', 'held', 'keep'):  # one in progress still finishes
+        assert s.command(cmd, lambda: "blocked") is None

@@ -1,5 +1,6 @@
 import glob
 import io
+import json
 
 import numpy as np
 import pytest
@@ -554,3 +555,31 @@ def test_a_go_can_be_followed_until_marty_says_how_it_ended(rig):
     rec.tick()
     assert 'replaced' in rec.pose_progress(first)['reason']
     assert rec.pose_progress(99)['reason'] == 'no such move'
+
+
+@pytest.mark.parametrize('when', ['before', 'during', 'never'])
+def test_a_demo_with_a_slipped_base_sensor_is_marked(rig, when, monkeypatch):
+    env, pad, rec, root = rig
+    slip = {'moved': 8.0, 'at': '2026-12-30 23:00:00'}
+    now = {'slip': slip if when == 'before' else None}
+    plain = env._obs
+
+    def obs():
+        o, info = plain()
+        info['state']['base_slip'] = now['slip']
+        return o, info
+    monkeypatch.setattr(env, '_obs', obs)
+    start_demo(env, pad, rec)
+    rec.tick()
+    now['slip'] = slip if when == 'during' else None
+    rec.tick()
+    now['slip'] = None  # dismissed before the demo ends: still a bad demo
+    press(pad, rec, 'Start')
+    for _ in range(21):
+        rec.tick()
+    assert rec.status()['base_slip'] is (when != 'never')
+    press(pad, rec, 'B', ticks=2)
+    with np.load(glob.glob(str(root / '*' / '*.npz'))[0]) as z:
+        saved = json.loads(str(z['calibration']))
+    assert saved['base_slip'] == (None if when == 'never' else slip)
+    assert saved['zeros'] == [1, 2, 3, 4, 5]

@@ -23,6 +23,7 @@ reader filters. After done, done_steps more steps are recorded labelled done whi
 the operator keeps driving or lets go, then the demo waits for keep / discard.
 Nothing homes on its own: Back homes the arm when the operator wants it.
 """
+import json
 import subprocess
 
 import numpy as np
@@ -58,6 +59,7 @@ class DemoRecorder:
         self.last_episode = 0
         self.kept = 0
         self.link_drops = 0
+        self.base_slip = None     # this demo's base sensor slip (core/sensor_watch.py on marty)
         self.done_left = 0
         self.forgotten = False    # main.py restarted during review: only our pad keeps or discards
         self.ticks = 0
@@ -109,7 +111,8 @@ class DemoRecorder:
     def status(self):
         return {'phase': self.mode, 'episode': self.last_episode,
                 'step': self.shard.mem_ctr if self.shard is not None else 0,
-                'kept': self.kept, 'link_drops': self.link_drops, 'no_gripper': self.no_gripper}
+                'kept': self.kept, 'link_drops': self.link_drops, 'no_gripper': self.no_gripper,
+                'base_slip': self.base_slip is not None}
 
     def tick(self):
         """One control period."""
@@ -191,6 +194,7 @@ class DemoRecorder:
                                   marty_commit=state.get('commit', ''), data_commit=self.data_commit,
                                   root=self.root)
         self.link_drops = 0
+        self.base_slip = state.get('base_slip')
         self.forgotten = False
         self._driving = False  # the demo's own steps take over sending
         self.mode = 'recording'
@@ -224,6 +228,7 @@ class DemoRecorder:
         if not link_ok and not fumbling:
             self.link_drops += 1
         self.obs, self.info = obs, info
+        self.base_slip = self.base_slip or (info.get('state') or {}).get('base_slip')
         if self.ticks % HELLO_EVERY == 0:
             self.env.hello(self.status())
 
@@ -259,6 +264,8 @@ class DemoRecorder:
 
     def _finish(self, keep):
         if keep:
+            calibration = json.loads(self.shard.meta['calibration'])
+            self.shard.meta['calibration'] = json.dumps({**calibration, 'base_slip': self.base_slip})
             path = self.shard.save()
             self.kept += 1
             self.pad.buzz(3 if self.link_drops else 1)

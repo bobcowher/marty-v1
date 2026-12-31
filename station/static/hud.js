@@ -385,7 +385,16 @@ function renderAlarm() {
   const text = lost() ? '' : parts.join('  //  '), bar = $('joint-alarm');
   if (bar.textContent !== text) bar.textContent = text;  // only on a change, or a screen reader repeats it
   bar.hidden = !text;
+
+  // The base sensor moved (core/sensor_watch.py): stays up until dismissed or the base is zeroed
+  const slip = !lost() && S && S.base_slip;
+  const said = !slip ? '' : `BASE SENSOR MOVED${slip.moved === null ? '' : ` ${Math.abs(slip.moved).toFixed(1)}°`} `
+    + `WITH THE MOTOR STILL (${slip.at}) - CHECK THE MARKS - RECORDING BLOCKED`;
+  if ($('slip-text').textContent !== said) $('slip-text').textContent = said;
+  $('slip-alarm').hidden = !said;
+  $('slip-dismiss').disabled = busy;
 }
+$('slip-dismiss').onclick = () => command('/api/clear_slip');
 
 function render() {
   renderStatus();
@@ -754,11 +763,12 @@ function renderRecord() {
   if (sess && document.activeElement !== task && task.value !== sess.task) task.value = sess.task;
   if (sess && sess.task !== statsTask) { statsTask = sess.task; refreshStats(); }
   for (const [id, phases] of Object.entries(PHASE_BUTTONS)) {
-    $(id).disabled = busy || !sess || !phases.includes(phase) || (id === 'rec-start' && (!rec || !sess.task));
+    $(id).disabled = busy || !sess || !phases.includes(phase) || (id === 'rec-start' && (!rec || !sess.task || !!S.base_slip));
   }
-  $('rec-start').title = !rec ? 'no recorder connected' : (sess && !sess.task ? 'type a task first' : '');
+  $('rec-start').title = !rec ? 'no recorder connected' : (sess && !sess.task ? 'type a task first' : S.base_slip ? 'dismiss the base sensor alarm first' : '');
   $('rec-hint').textContent = !S ? '' : !rec ? 'No recorder connected: is ./station.sh running?'
     : st.phase === 'review' && sess && sess.episode === 0 ? 'marty restarted: keep or discard the finished demo on the pad'
+    : phase && phase !== 'idle' && st.base_slip ? 'The base sensor moved during this demo: its base angles are wrong. Discard it'
     : (sess && !sess.task ? 'Type a task, then press Enter' : '');
 }
 // The dataset on this machine, per task. Fetched when the tab opens, the task changes or a
