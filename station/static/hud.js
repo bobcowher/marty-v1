@@ -816,7 +816,8 @@ async function refreshStats() {
     phr.onclick = () => openPhrases(k);
     const link = htmlEl('button', { class: 'stats-edit' + (k.linked ? ' linked' : ''),
       title: k.linked ? `Linked to "${k.linked}"` : 'Link the task that undoes this one: the pad swaps between them' }, tr.cells[1]);
-    link.textContent = k.linked ? 'LINKED' : 'LINK';
+    link.textContent = '⇄';
+    link.setAttribute('aria-label', k.linked ? 'Linked task' : 'Link a task');
     link.onclick = () => openLink(k, byDemos);
     return tr;
   });
