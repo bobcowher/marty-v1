@@ -7,10 +7,11 @@ each observation's info['session'] and records while it is `recording` / `done_h
 Client pad:
     Start   start a demo (idle) / done (recording)
     Right / left face button   keep / discard (review; Xbox B / X, 8BitDo A / Y)
+    Bottom face button   swap to the linked task (idle; Xbox A, 8BitDo B; station/links.py)
     Back    go home; during a demo, discard it
     D-pad   start or end a fumble (its steps stay out of the action loss)
 
-In run mode (the page's RUN tab) Start is ignored, so no demo starts while a policy may be
+In run mode (the page's RUN tab) Start and the swap are ignored, so no demo starts while a policy may be
 driving; the pad still drives and Back still homes.
 
 Between demos (idle) the pad drives the arm without recording, with main.py's robot pad
@@ -45,8 +46,11 @@ def git_commit(path='.'):
 class DemoRecorder:
 
     def __init__(self, env, pad, root='dataset', done_steps=40, max_steps=2400, no_gripper=False,
-                 data_commit=None):
+                 data_commit=None, swap_task=None):
+        """swap_task(task): make the task linked to this one marty's task and return it;
+        raises RuntimeError or ValueError saying why not."""
         self.env = env
+        self.swap_task = swap_task
         self.pad = pad
         self.root = root
         self.done_steps = done_steps
@@ -153,6 +157,8 @@ class DemoRecorder:
             self.last_episode = 0  # main.py restarted and counts from 0 again
         if phase == 'recording' and session.get('episode', 0) > self.last_episode:
             self._begin(session)
+        elif self.pad.pressed('A') and phase == 'idle' and not self.run_mode and self.swap_task:
+            self._swap(session.get('task') or '')
         elif self.pad.pressed('Start') and phase == 'idle' and not self.run_mode:
             self.env.send_session('start')
         elif self.pad.pressed('Back') or self._home_wanted:
@@ -162,6 +168,15 @@ class DemoRecorder:
         elif self._pose_wanted is not None:
             (ask, name, offset), self._pose_wanted = self._pose_wanted, None
             self._pose_sent = (ask, self.env.request_pose(name, offset))
+
+    def _swap(self, task):
+        """Done before the next tick, so a Start pressed right after can't record the old task."""
+        try:
+            print(f"Task: {self.swap_task(task)}")
+            self.pad.buzz(1)
+        except (RuntimeError, ValueError) as e:
+            print(f"Task not swapped: {e}")
+            self.pad.buzz(2)
 
     def _drive(self, action):
         """Send the pad's action while it moves, one stop when it stops, then nothing.

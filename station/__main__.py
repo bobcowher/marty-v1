@@ -18,6 +18,7 @@ from station.app import create_app
 from station.browser_pad import BrowserPad
 from vla_server.cli import DEFAULT_LAB, request
 from station.control import ControlLoop, SnapshotPad, say
+from station.links import TaskLinks
 from station.recorder import DemoRecorder, git_commit
 from vla_server.checkin import address_toward, checkin_loop
 
@@ -34,7 +35,18 @@ def make_station(marty, pad=None, root='dataset', no_gripper=False, video_min_ga
     from marty_v1_data import Dataset
     pad = SnapshotPad(BrowserPad() if pad is None else pad)
     env = MartyEnv(marty, control_hz=CONTROL_HZ)
-    recorder = DemoRecorder(env, pad, root=root, no_gripper=no_gripper,
+    links = TaskLinks(root)
+
+    def swap_task(task):
+        other = links.partner(task)
+        if other is None:
+            raise RuntimeError("no task is linked to this one")
+        reply = marty.command({'cmd': 'set_task', 'task': other}, 1.0)
+        if not reply.get('ok'):
+            raise RuntimeError(reply.get('error') or 'marty refused the task')
+        return other
+
+    recorder = DemoRecorder(env, pad, root=root, no_gripper=no_gripper, swap_task=swap_task,
                             data_commit=git_commit(os.path.dirname(marty_v1_data.__file__)))
 
     dataset = Dataset(root)  # one, so its summary cache lasts the session
@@ -42,10 +54,15 @@ def make_station(marty, pad=None, root='dataset', no_gripper=False, video_min_ga
     def rename(task, description):
         if recorder.mode != 'idle':  # a demo being recorded or reviewed saves into its task's folder
             raise RuntimeError("a demo is in progress: keep or discard it first")
-        return dataset.rename_task(task, description)
+        result = dataset.rename_task(task, description)
+        try:
+            links.rename(task, description)
+        except (OSError, ValueError) as e:  # the demos are renamed: don't report that as failed
+            say(f"Renamed {task}, but its link wasn't updated: {e}")
+        return result
 
     app = create_app(marty, pad_info=pad.info, video_min_gap_s=video_min_gap_s,
-                     stats=dataset.summary, rename=rename,
+                     stats=dataset.summary, rename=rename, links=links,
                      get_phrases=dataset.phrases, set_phrases=dataset.set_phrases,
                      vla=(lambda msg: request(lab, msg)) if lab else None, set_mode=recorder.set_mode,
                      home=recorder.request_home, go_pose=recorder.request_pose, pose_progress=recorder.pose_progress,

@@ -80,6 +80,7 @@
       <dl class="readout">
         <dt>RECORDER</dt><dd><span id="rec-dot" class="dot"></span> <span id="rec-name">NONE</span></dd>
         <dt>PHASE</dt><dd id="rec-phase">—</dd>
+        <dt>SWAP TO</dt><dd><button id="rec-linked" disabled title="Swap to the linked task: the pad's bottom button (Xbox A · 8BitDo B)">—</button></dd>
         <dt>EPISODE</dt><dd><span id="rec-episode">—</span> <span class="dim">STEP</span> <span id="rec-step">—</span></dd>
         <dt>KEPT</dt><dd id="rec-kept">—</dd>
         <dt>LINK</dt><dd><span id="rec-link">—</span> <span class="dim">FUMBLE</span> <span id="rec-fumble">—</span></dd>
@@ -97,6 +98,15 @@
         </table>
         <div id="stats-empty" class="dim">No demos yet.</div>
         <div id="stats-msg" class="dim"></div>
+        <div id="link-editor" hidden>
+          <div class="phrases-head">LINK <span id="link-task"></span></div>
+          <label class="field">TO THE TASK THAT UNDOES IT
+            <input id="link-partner" type="text" maxlength="200" list="link-choices" placeholder="pick a task or type a new one" autocomplete="off">
+          </label>
+          <datalist id="link-choices"></datalist>
+          <div class="phrases-actions"><button id="link-save">SAVE</button> <button id="link-remove">UNLINK</button>
+            <button id="link-cancel">CANCEL</button> <span id="link-msg"></span></div>
+        </div>
         <div id="phrases" hidden>
           <div class="phrases-head">PHRASES <span id="phrases-task"></span></div>
           <div class="phrases-cols">
@@ -116,6 +126,7 @@
           <dt>START</dt><dd>again = done</dd>
           <dt>RIGHT</dt><dd>keep <span class="dim">(Xbox B · 8BitDo A)</span></dd>
           <dt>LEFT</dt><dd>discard <span class="dim">(Xbox X · 8BitDo Y)</span></dd>
+          <dt>BOTTOM</dt><dd>swap to linked task <span class="dim">(Xbox A · 8BitDo B)</span></dd>
           <dt>BACK</dt><dd>home and discard</dd>
           <dt>D-PAD</dt><dd>fumble</dd>
         </dl>

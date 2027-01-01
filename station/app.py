@@ -28,7 +28,7 @@ FRAME_WAIT_S = 2.0           # /api/frame?after=: how long to wait for a newer p
 def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0,
                stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []},
                rename=None, get_phrases=None, set_phrases=None, vla=None, set_mode=None, home=None,
-               pad_update=None, go_pose=None, pose_progress=None):
+               pad_update=None, go_pose=None, pose_progress=None, links=None):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
     stats(): the dataset summary (marty_v1_data.Dataset.summary of the recording root).
     rename(task, description): relabel a task folder's demos (Dataset.rename_task);
@@ -42,6 +42,7 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     home(): send the arm home, as the pad's Back does; raises RuntimeError mid-demo.
     go_pose(name, base_offset): send the arm to a saved pose, its base turned base_offset degrees;
     an id for pose_progress(id) -> {'status', 'reason'}; raises RuntimeError mid-demo.
+    links: the linked tasks (station.links.TaskLinks).
     pad_update(msg, host): one update from the page's pad (station.browser_pad.BrowserPad.update)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
@@ -78,10 +79,34 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
 
     @app.get('/api/stats')
     def get_stats():
-        """The dataset summary, plus 'current': the folder the typed task records into."""
+        """The dataset summary, plus 'current': the folder the typed task records into, and
+        'linked': the task linked to it (each task in the list has its own 'linked')."""
         from marty_v1_data import Dataset
         task = request.args.get('task', '').strip()
-        return jsonify({**stats(), 'current': Dataset.task_slug(task) if task else None})
+        summary = stats()
+        try:
+            partner = {t: links.partner(t) if links else None
+                       for t in {task, *(k['description'] for k in summary['tasks'])}}
+            links_error = None
+        except ValueError as e:  # an unreadable links file mustn't hide the demos
+            partner, links_error = {}, str(e)
+        return jsonify({**summary, 'current': Dataset.task_slug(task) if task else None,
+                        'tasks': [{**k, 'linked': partner.get(k['description'])} for k in summary['tasks']],
+                        'linked': partner.get(task), 'links_error': links_error})
+
+    @app.post('/api/link')
+    def link_task():
+        """{'task', 'partner'}: link two tasks by description; partner null unlinks."""
+        body = request.get_json(silent=True) or {}
+        task, partner = body.get('task'), body.get('partner')
+        if links is None or not isinstance(task, str) or 'partner' not in body \
+                or not (partner is None or isinstance(partner, str)):
+            return jsonify({'ok': False, 'error': 'task and partner are required'}), 400
+        try:
+            links.unlink(task) if partner is None else links.link(task, partner)
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        return jsonify({'ok': True})
 
     @app.post('/api/rename_task')
     def rename_task():

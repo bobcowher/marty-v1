@@ -289,10 +289,10 @@ def test_bt_devices_and_scan():
 
 def test_stats_reports_the_dataset_and_which_task_is_current():
     summary = {'total': {'demos': 3, 'today': 1, 'seconds': 9.0},
-               'tasks': [{'task': 'pick_up_the_stapler', 'demos': 3}]}
+               'tasks': [{'task': 'pick_up_the_stapler', 'description': 'Pick up the stapler', 'demos': 3}]}
     _, client = app_with(stats=lambda: summary)
     body = client.get('/api/stats?task=Pick up the Stapler!').get_json()
-    assert body['total'] == summary['total'] and body['tasks'] == summary['tasks']
+    assert body['total'] == summary['total'] and body['tasks'] == [{**summary['tasks'][0], 'linked': None}]
     assert body['current'] == 'pick_up_the_stapler'
     assert client.get('/api/stats').get_json()['current'] is None
 

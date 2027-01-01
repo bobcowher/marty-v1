@@ -583,3 +583,71 @@ def test_a_demo_with_a_slipped_base_sensor_is_marked(rig, when, monkeypatch):
         saved = json.loads(str(z['calibration']))
     assert saved['base_slip'] == (None if when == 'never' else slip)
     assert saved['zeros'] == [1, 2, 3, 4, 5]
+
+
+# The bottom face button (pad name 'A'; B on an 8BitDo) swaps to the linked task
+OTHER = "put the cup down"
+
+
+@pytest.fixture
+def swap_rig(rig):
+    env, pad, rec, _ = rig
+    asked = []
+
+    def swap(task):
+        asked.append(task)
+        env.session['task'] = OTHER if task == TASK else TASK
+        return env.session['task']
+    rec.swap_task = swap
+    return env, pad, rec, asked
+
+
+def test_bottom_button_swaps_to_the_linked_task_and_back(swap_rig):
+    env, pad, rec, asked = swap_rig
+    press(pad, rec, 'A')
+    press(pad, rec, 'A')
+    assert asked == [TASK, OTHER] and pad.buzzes == [1, 1]
+    assert 'home' not in env.calls and env.sessions() == []
+
+
+def test_start_right_after_a_swap_records_the_linked_task(swap_rig):
+    env, pad, rec, _ = swap_rig
+    pad.presses.add('A')
+    press(pad, rec, 'Start', ticks=3)     # both pressed within one tick
+    assert rec.mode == 'recording' and rec.shard.task_description == OTHER
+
+
+def test_no_link_buzzes_twice_and_changes_nothing(rig):
+    env, pad, rec, _ = rig
+
+    def refuse(task):
+        raise RuntimeError("no task is linked to this one")
+    rec.swap_task = refuse
+    press(pad, rec, 'A')
+    assert pad.buzzes == [2] and env.session['task'] == TASK and 'home' not in env.calls
+
+
+def test_a_swap_press_during_a_demo_or_its_review_does_nothing_then_or_later(swap_rig):
+    env, pad, rec, asked = swap_rig
+    start_demo(env, pad, rec)
+    press(pad, rec, 'A', ticks=3)
+    press(pad, rec, 'Start', ticks=25)
+    assert rec.mode == 'review'
+    press(pad, rec, 'A', ticks=3)
+    press(pad, rec, 'B', ticks=4)         # keep
+    assert rec.mode == 'idle' and asked == []
+
+
+def test_a_swap_press_on_the_run_tab_does_nothing_then_or_later(swap_rig):
+    env, pad, rec, asked = swap_rig
+    rec.set_mode('run')
+    press(pad, rec, 'A', ticks=2)
+    rec.set_mode('record')
+    rec.tick()
+    assert asked == [] and pad.buzzes == []
+
+
+def test_back_still_homes_with_a_linked_task(swap_rig):
+    env, pad, rec, asked = swap_rig
+    press(pad, rec, 'Back')
+    assert 'home' in env.calls and asked == []

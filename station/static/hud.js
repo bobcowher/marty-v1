@@ -761,7 +761,9 @@ function renderRecord() {
   const task = $('task');
   task.disabled = !sess || phase !== 'idle';
   if (sess && document.activeElement !== task && task.value !== sess.task) task.value = sess.task;
-  if (sess && sess.task !== statsTask) { statsTask = sess.task; refreshStats(); }
+  if (sess && sess.task !== statsTask) { statsTask = sess.task; linkedTask = null; refreshStats(); }
+  $('rec-linked').textContent = linkedTask || '—';
+  $('rec-linked').disabled = !linkedTask || task.disabled;
   for (const [id, phases] of Object.entries(PHASE_BUTTONS)) {
     $(id).disabled = busy || !sess || !phases.includes(phase) || (id === 'rec-start' && (!rec || !sess.task || !!S.base_slip));
   }
@@ -777,6 +779,7 @@ const fmtMin = s => (s / 60).toFixed(1);
 const fmtSize = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
 let statsTask = null;      // marty's task when the table was last asked for: its row is highlighted
 let statsEditing = false;  // a task name is being edited: a refresh would wipe the input
+let linkedTask = null;     // the task linked to marty's task (the pad's bottom button swaps to it)
 async function refreshStats() {
   if (statsEditing) return;    // finishing the edit refreshes
   // marty's own task, which demos are saved under. Not the box: just after a click it can
@@ -786,6 +789,8 @@ async function refreshStats() {
   let body;
   try { body = await (await fetch('/api/stats?task=' + encodeURIComponent(task))).json(); } catch (e) { return; }
   if (seq !== statsSeq) return;  // a newer request was sent while this one was in flight
+  linkedTask = body.linked || null;
+  if (body.links_error) { $('stats-msg').textContent = `Linked tasks: ${body.links_error}`; $('stats-msg').className = 'error'; }
   const t = body.total;
   $('stats-total').textContent = `${t.demos} DEMOS · ${t.today} TODAY · ${fmtMin(t.seconds)} MIN · ${fmtSize(t.bytes)}`;
   const byDemos = [...body.tasks].sort((a, b) => b.demos - a.demos || a.description.localeCompare(b.description));
@@ -809,6 +814,10 @@ async function refreshStats() {
     const phr = htmlEl('button', { class: 'stats-edit', title: 'Other ways to say this task (training variety, held-out eval)' }, tr.cells[1]);
     phr.textContent = n ? `PHRASES ${n}` : 'PHRASES';
     phr.onclick = () => openPhrases(k);
+    const link = htmlEl('button', { class: 'stats-edit' + (k.linked ? ' linked' : ''),
+      title: k.linked ? `Linked to "${k.linked}"` : 'Link the task that undoes this one: the pad swaps between them' }, tr.cells[1]);
+    link.textContent = k.linked ? 'LINKED' : 'LINK';
+    link.onclick = () => openLink(k, byDemos);
     return tr;
   });
   $('stats-table').tBodies[0].replaceChildren(...rows);
@@ -875,6 +884,7 @@ async function openPhrases(k) {
   try { reply = await (await fetch('/api/phrases/' + encodeURIComponent(k.task))).json(); }
   catch (e) { reply = { ok: false, error: 'station not responding' }; }
   if (!reply.ok) { $('stats-msg').textContent = `Phrases: ${reply.error}`; $('stats-msg').className = 'error'; return; }
+  closeEditors();
   statsEditing = true;  // hold the table still while the editor is open
   phrasesTask = k;
   $('phrases-task').textContent = k.description;
@@ -884,10 +894,13 @@ async function openPhrases(k) {
   $('phrases').hidden = false;
   $('phrases-train').focus();
 }
-function closePhrases() {
-  $('phrases').hidden = true;
-  phrasesTask = null;
+function closeEditors() {  // one open at a time
+  $('phrases').hidden = $('link-editor').hidden = true;
+  phrasesTask = linkTask = null;
   statsEditing = false;
+}
+function closePhrases() {
+  closeEditors();
   refreshStats();
 }
 $('phrases-cancel').onclick = closePhrases;
@@ -906,6 +919,41 @@ $('phrases-save').onclick = async () => {
   $('stats-msg').textContent = `"${k.description}": ${train.length} training, ${evals.length} held-out phrase${evals.length === 1 ? '' : 's'} saved`;
   $('stats-msg').className = 'dim';
 };
+
+// ---- Linked tasks: a task and the one that undoes it (station/links.py) --------------------
+let linkTask = null;
+function openLink(k, tasks) {
+  closeEditors();
+  statsEditing = true;
+  linkTask = k;
+  $('link-task').textContent = k.description;
+  $('link-partner').value = k.linked || '';
+  $('link-choices').replaceChildren(...tasks.filter(t => t.task !== k.task)
+    .map(t => htmlEl('option', { value: t.description })));
+  $('link-remove').hidden = !k.linked;
+  $('link-msg').textContent = '';
+  $('link-editor').hidden = false;
+  $('link-partner').focus();
+}
+async function saveLink(partner) {
+  const k = linkTask;
+  if (!k) return;
+  let reply;
+  try {
+    const r = await fetch('/api/link', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                         body: JSON.stringify({ task: k.description, partner }) });
+    reply = await r.json();
+  } catch (e) { reply = { ok: false, error: 'station not responding' }; }
+  if (!reply.ok) { $('link-msg').textContent = reply.error; return; }  // stay open to fix it
+  closePhrases();
+  $('stats-msg').textContent = partner === null ? `"${k.description}" is no longer linked` : `"${k.description}" ⇄ "${partner}"`;
+  $('stats-msg').className = 'dim';
+}
+$('link-save').onclick = () => saveLink($('link-partner').value.trim());
+$('link-remove').onclick = () => saveLink(null);
+$('link-cancel').onclick = closePhrases;
+$('link-partner').onkeydown = e => { if (e.key === 'Enter') $('link-save').onclick(); else if (e.key === 'Escape') closePhrases(); };
+$('rec-linked').onclick = () => { if (linkedTask) loadTask(linkedTask); };
 
 async function sendTask() {
   const task = $('task');

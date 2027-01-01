@@ -186,3 +186,58 @@ def test_the_station_has_no_usb_pad_option():
     import subprocess, sys
     out = subprocess.run([sys.executable, '-m', 'station', '--help'], capture_output=True, text=True).stdout
     assert 'usb' not in out.lower() and '--robot' in out
+
+
+STACK, UNSTACK = "Stack the cubes", "Take the cubes apart"
+
+
+def test_station_links_tasks_and_shows_them_in_the_stats(tmp_path):
+    save_shard(tmp_path, STACK)
+    app, _ = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    client = app.test_client()
+    assert client.post('/api/link', json={'task': STACK, 'partner': UNSTACK}).get_json() == {'ok': True}
+    body = client.get('/api/stats', query_string={'task': UNSTACK}).get_json()
+    assert body['linked'] == STACK and [t['linked'] for t in body['tasks']] == [UNSTACK]
+    assert client.post('/api/link', json={'task': STACK, 'partner': None}).get_json() == {'ok': True}
+    body = client.get('/api/stats', query_string={'task': STACK}).get_json()
+    assert body['linked'] is None and [t['linked'] for t in body['tasks']] == [None]
+
+
+def test_station_refuses_a_bad_link(tmp_path):
+    app, _ = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    for body in ({'task': STACK, 'partner': STACK}, {'task': STACK}, {'partner': STACK}, {'task': 1, 'partner': STACK}):
+        r = app.test_client().post('/api/link', json=body)
+        assert r.status_code == 400 and r.get_json()['ok'] is False
+
+
+def test_a_rename_on_the_station_keeps_the_link(tmp_path):
+    save_shard(tmp_path, STACK)
+    app, _ = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    client = app.test_client()
+    client.post('/api/link', json={'task': STACK, 'partner': UNSTACK})
+    assert client.post('/api/rename_task', json={'task': 'stack_the_cubes', 'description': 'Pile them up'}).get_json()['ok']
+    assert client.get('/api/stats', query_string={'task': UNSTACK}).get_json()['linked'] == 'Pile them up'
+
+
+def test_the_recorders_swap_sets_martys_task_or_says_why_not(tmp_path):
+    import pytest
+    replies = {'ok': True}
+    marty = FakeMarty(reply=lambda cmd: replies)
+    app, loop = make_station(marty, NoPad(), root=str(tmp_path))
+    with pytest.raises(RuntimeError, match='linked'):
+        loop.recorder.swap_task(STACK)
+    assert marty.received == []
+    app.test_client().post('/api/link', json={'task': STACK, 'partner': UNSTACK})
+    assert loop.recorder.swap_task(STACK) == UNSTACK
+    assert marty.received == [{'cmd': 'set_task', 'task': UNSTACK}]
+    replies = {'ok': False, 'error': 'main.py not responding'}
+    with pytest.raises(RuntimeError, match='not responding'):
+        loop.recorder.swap_task(STACK)
+
+
+def test_an_unreadable_links_file_does_not_hide_the_demos(tmp_path):
+    save_shard(tmp_path, STACK)
+    (tmp_path / 'linked_tasks.json').write_text('{oops')
+    app, _ = make_station(FakeMarty(), NoPad(), root=str(tmp_path))
+    body = app.test_client().get('/api/stats').get_json()
+    assert body['total']['demos'] == 1 and 'linked_tasks.json' in body['links_error']
