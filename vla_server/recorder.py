@@ -7,8 +7,8 @@ One folder per run, named by this machine's local time:
     steps.jsonl    a line per step: what the policy saw, what it asked for, what the arm did
 
 These are not demos: nothing here goes near the dataset. Recording must never cost a run
-anything, so the control loop only queues each step; a thread writes them, and a full queue
-or a failing disk loses recording, not steps.
+anything, so the server only names it and queues each step; a thread does everything that
+touches the disk, and a slow or failing one loses recording, not steps.
 """
 import json
 import math
@@ -37,11 +37,15 @@ def _numbers(values):
 
 
 class Recording:
-    """One run being saved. step() and finish() return at once and never raise."""
+    """One run being saved. step() and finish() return at once and never raise.
+    check(): raises if there's no room to record; the writer calls it first.
+    saved: False once it turns out that nothing of this run could be kept."""
 
-    def __init__(self, folder, meta):
-        self.name = os.path.basename(folder)
-        self._folder = folder
+    def __init__(self, root, name, meta, check=lambda: None):
+        self.name = name
+        self.saved = True
+        self._folder = os.path.join(root, name)
+        self._check = check
         self._meta = meta
         self._queue = queue.Queue(maxsize=QUEUE_STEPS)
         self._last = None
@@ -50,7 +54,6 @@ class Recording:
         self._offset = 0
         self._dropped = 0       # counted by the control loop (queue full)
         self._unsaved = 0       # counted by the writer (disk failing)
-        self._write_meta()
         self._thread = threading.Thread(target=self._write, daemon=True)
         self._thread.start()
 
@@ -92,6 +95,15 @@ class Recording:
                 'applied': _numbers(after.get('applied_action')), 'driver': after.get('action_source')}, info['jpeg']
 
     def _write(self):
+        try:
+            os.makedirs(os.path.dirname(self._folder), exist_ok=True)
+            self._check()
+            os.mkdir(self._folder)
+            self._write_meta()
+        except Exception as e:
+            self.saved = False
+            print(f"Not recording {self.name}: {e}", flush=True)
+            return      # the queue fills and then drops: nobody is waiting on it
         seconds, broken = 0.0, False
 
         def save(item):
@@ -148,35 +160,27 @@ class RunRecorder:
         self._now = now
         self._free = free or (lambda: shutil.disk_usage(root).free)
         self._current = None
+        self._stamp, self._same = None, 0   # the last name given, and how many runs have had it
 
     def start(self, run, model):
-        """A Recording of run (the server's record of it), or None if it can't be recorded."""
+        """A Recording of run (the server's record of it), or None when recording is off."""
         if self.keep_days <= 0:
             return None
-        try:
-            os.makedirs(self.root, exist_ok=True)
-            if self._free() < self._min_free:
-                print(f"Not recording: under {self._min_free / 1e9:.0f} GB free", flush=True)
-                return None
-            self._current = Recording(self._make_folder(), {
-                'task': run['text'], 'source': run['source'], 'model': model,
-                'execute_steps': run['execute_steps'], 'started': run['started'],
-                'result': None, 'steps': None, 'seconds': None, 'dropped': 0})
-            return self._current
-        except Exception as e:
-            print(f"Not recording: {e}", flush=True)
-            return None
+        self._current = Recording(self.root, self._name(), {
+            'task': run['text'], 'source': run['source'], 'model': model,
+            'execute_steps': run['execute_steps'], 'started': run['started'],
+            'result': None, 'steps': None, 'seconds': None, 'dropped': 0}, self._check_room)
+        return self._current
 
-    def _make_folder(self):
+    def _check_room(self):
+        if self._free() < self._min_free:
+            raise OSError(f"under {self._min_free / 1e9:.0f} GB free")
+
+    def _name(self):
         stamp = time.strftime(STAMP_FORMAT, time.localtime(self._now()))
-        n = 1
-        while True:
-            folder = os.path.join(self.root, stamp if n == 1 else f'{stamp}-{n}')
-            try:
-                os.mkdir(folder)
-                return folder
-            except FileExistsError:
-                n += 1
+        self._same = self._same + 1 if stamp == self._stamp else 1
+        self._stamp = stamp
+        return stamp if self._same == 1 else f'{stamp}-{self._same}'
 
     def sweep(self):
         """Delete expired runs. Anything not named like a run, or still being written, stays."""

@@ -3,6 +3,7 @@
 import json
 import os
 import threading
+import time
 
 import pytest
 
@@ -622,9 +623,10 @@ def test_status_names_the_recording(tmp_path):
     server = recorded_server(tmp_path, FakeAgent(stop_after=1, gate=gate))
     run(server)
     name = server.handle({'kind': 'status'})['run']['recording']
-    assert name in os.listdir(tmp_path / 'runs')
     gate.set()
     finish(server)
+    server.recorder._current.join(5)
+    assert name in os.listdir(tmp_path / 'runs')
     assert server.handle({'kind': 'status'})['last']['recording'] == name
 
 
@@ -650,3 +652,26 @@ def test_runs_without_a_recorder_say_so(rig):
     run(server)
     finish(server)
     assert server.handle({'kind': 'status'})['last']['recording'] is None
+
+
+def test_a_slow_disk_does_not_hold_up_the_server_or_the_run(tmp_path):
+    gate = threading.Event()
+    server = recorded_server(tmp_path, FakeAgent(stop_after=3))
+    server.recorder = RunRecorder(str(tmp_path / 'runs'), free=lambda: gate.wait(10) and 1e12)
+    began = time.monotonic()
+    run(server)
+    finish(server)
+    assert server.handle({'kind': 'status'})['last']['result'] == 'done' and time.monotonic() - began < 1
+    gate.set()
+    assert len(recording(server, tmp_path)[1]) == 4
+
+
+def test_a_run_that_could_not_be_recorded_says_so(tmp_path):
+    server = recorded_server(tmp_path, FakeAgent(stop_after=1))
+    server.recorder = RunRecorder(str(tmp_path / 'runs'), free=lambda: 0)
+    run(server)
+    finish(server)
+    server.recorder._current.join(5)
+    last = server.handle({'kind': 'status'})['last']
+    assert last['result'] == 'done' and last['recording'] is None
+    json.dumps(last)   # it goes over the wire
