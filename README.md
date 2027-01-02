@@ -222,7 +222,7 @@ If only the MOVE DIRECTLY joints differ, the arm goes straight to the pose. Othe
 
 Marty says "Moving" a second before it goes. Moving the robot's pad, HOME, any client driving the arm, a blocked joint or the asking client going quiet all stop it. The spoken "stop" does not: it only ends policy runs.
 
-**Agent tools.** `marty_mcp` is an MCP server, for any MCP client, with `look`, `look_from`, `scan` (the pose with the base turned SCAN ANGLE either way), `list_poses`, `go_home`, `run_task`, `run_status` and `stop_run` for the VLA policy, and `list_models` and `load_model` to switch its checkpoint. It can't jog joints or save poses. It talks only to the station's web API (8090). Full setup and the API it uses: the station's DOCS page (`/docs`). On the machine running the agent:
+**Agent tools.** `marty_mcp` is an MCP server, for any MCP client, with `look`, `look_from`, `scan` (the pose with the base turned SCAN ANGLE either way), `list_poses`, `go_home`, `run_task`, `run_status` and `stop_run` for the VLA policy, `list_runs` and `view_run` to see why a recorded run failed, and `list_models` and `load_model` to switch its checkpoint. It can't jog joints or save poses. It talks only to the station's web API (8090). Full setup and the API it uses: the station's DOCS page (`/docs`). On the machine running the agent:
 
 ```bash
 pip install -e '.[mcp]'

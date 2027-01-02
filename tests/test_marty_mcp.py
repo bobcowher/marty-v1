@@ -17,14 +17,16 @@ pytestmark = pytest.mark.skipif(Client is None, reason="mcp 1.x: see test_marty_
 from camera.client import Frame
 from marty_mcp import server as tools
 from station.app import create_app
+from station.runs import RunStore
 from test_station_app import FakeMarty
+from test_station_runs import NOON, record
 
 
 class Bench:
     """The station app over a FakeMarty. Pose moves finish at once unless reason(name, offset)
     says why not (or hold is set); each finished move takes a newer picture."""
 
-    def __init__(self):
+    def __init__(self, runs=None):
         self.marty = FakeMarty()
         self.t = 100.0
         self.homes = 0
@@ -40,7 +42,8 @@ class Bench:
         self.lab_asked = []
         self.publish()
         self.app = create_app(self.marty, go_pose=self.go_pose, pose_progress=self.progress,
-                              home=self.home, vla=self.vla).test_client()
+                              home=self.home, vla=self.vla,
+                              runs=RunStore(str(runs)) if runs else None).test_client()
 
     def publish(self, **extra):
         self.t += 1.0
@@ -227,7 +230,8 @@ def test_the_tools_are_these(bench):
         async with Client(tools.build(fetch=bench.fetch)) as client:
             return {t.name for t in (await client.list_tools()).tools}
     assert anyio.run(go) == {'look', 'look_from', 'scan', 'list_poses', 'go_home',
-                             'run_task', 'run_status', 'stop_run', 'list_models', 'load_model'}
+                             'run_task', 'run_status', 'stop_run', 'list_models', 'load_model',
+                             'list_runs', 'view_run'}
 
 
 def test_list_models_marks_the_loaded_one(bench):
@@ -271,3 +275,113 @@ def test_the_station_docs_page_lists_every_tool(bench):
     assert html == (Path(__file__).parent.parent / 'station/static/docs.html').read_text()
     for name in anyio.run(names):
         assert f'<code>{name}</code>' in html, name
+
+
+# ---- recordings ---------------------------------------------------------------------------
+
+def times(result):
+    """The time each frame's caption gives."""
+    return [float(c.text.split(' s, step')[0]) for c in result.content if c.type == 'text' and ' s, step' in c.text]
+
+
+def test_list_runs_says_what_each_run_did(tmp_path):
+    record(tmp_path, steps=40)
+    record(tmp_path, at=NOON + 86400, task='put it down', result='done')
+    bench = Bench(tmp_path)
+    lines = text(call(bench, 'list_runs')).splitlines()
+    assert ['put it down' in line for line in lines if line.startswith('2027')] == [True, False]
+    older = lines[-1]
+    for part in ('2027-01-02_12-00-00', "'pick up the cube'", 'stopped', '2.0 s', 'pick.pth'):
+        assert part in older, part
+    day = text(call(bench, 'list_runs', day='2027-01-02'))
+    assert 'pick up the cube' in day and 'put it down' not in day
+    assert 'No runs recorded on 2026-12-31' in text(call(bench, 'list_runs', day='2026-12-31'))
+
+
+def test_list_runs_stops_at_50_and_says_so(tmp_path):
+    for i in range(52):
+        record(tmp_path, at=NOON + i, steps=0)
+    shown = text(call(Bench(tmp_path), 'list_runs'))
+    assert shown.count('pick.pth') == 50 and '2 older' in shown
+
+
+def test_view_run_spreads_frames_over_the_whole_run(tmp_path):
+    record(tmp_path, steps=100)
+    r = call(Bench(tmp_path), 'view_run')
+    assert kinds(r).count('image') == 8
+    assert times(r)[0] == 0.0 and times(r)[-1] == 5.0 and times(r) == sorted(set(times(r)))
+    for part in ("'pick up the cube'", 'stopped', 'step 100', 'shoulder 2', 'Gripper 0.50',
+                 'Asked: [0.50, 0.50', 'Applied: [0.25, 0.25'):
+        assert part in text(r), part
+
+
+def test_view_run_zooms_into_a_range(tmp_path):
+    name = record(tmp_path, steps=100)
+    r = call(Bench(tmp_path), 'view_run', run=name, start_s=2.0, end_s=3.0, frames=5)
+    assert times(r) == [2.0, 2.25, 2.5, 2.75, 3.0]
+
+
+def test_view_run_takes_the_time_as_people_write_it(tmp_path):
+    record(tmp_path)
+    record(tmp_path, at=NOON + 60)
+    assert '2027-01-02_12-00-00' in text(call(Bench(tmp_path), 'view_run', run='2027-01-02 12:00:00'))
+
+
+def test_view_run_gives_at_most_12_frames(tmp_path):
+    record(tmp_path, steps=100)
+    r = call(Bench(tmp_path), 'view_run', frames=50)
+    assert kinds(r).count('image') == 12 and '12 is the most' in text(r)
+
+
+def test_a_short_run_gives_each_frame_once(tmp_path):
+    record(tmp_path, steps=2)
+    assert times(call(Bench(tmp_path), 'view_run')) == [0.0, 0.05, 0.1]
+    assert kinds(call(Bench(tmp_path), 'view_run', frames=0)).count('image') == 1
+
+
+def test_a_range_past_the_end_says_how_long_the_run_was(tmp_path):
+    record(tmp_path, steps=100)
+    r = call(Bench(tmp_path), 'view_run', start_s=60)
+    assert r.is_error and '5.0 s long' in text(r)
+
+
+def test_a_run_with_no_pictures_says_how_it_ended(tmp_path):
+    (tmp_path / '2027-01-02_12-00-00').mkdir()
+    (tmp_path / '2027-01-02_12-00-00' / 'run.json').write_text(
+        '{"task": "x", "source": "agent", "model": null, "result": "error: no frames", "steps": 0, "seconds": 0.0, "dropped": 0}')
+    r = call(Bench(tmp_path), 'view_run')
+    assert not r.is_error and 'error: no frames' in text(r) and 'no pictures' in text(r)
+
+
+def test_a_joint_without_a_reading_is_unknown(tmp_path):
+    name = record(tmp_path, steps=0)
+    lines = (tmp_path / name / 'steps.jsonl').read_text().replace('"gripper": 0.5', '"gripper": null').replace('10.0', 'null')
+    (tmp_path / name / 'steps.jsonl').write_text(lines)
+    shown = text(call(Bench(tmp_path), 'view_run'))
+    assert 'base unknown' in shown and 'Gripper unknown' in shown
+
+
+def test_dropped_steps_and_the_video_link_are_mentioned(tmp_path):
+    name = record(tmp_path)
+    path = tmp_path / name / 'run.json'
+    path.write_text(path.read_text().replace('"dropped": 0', '"dropped": 7'))
+    shown = text(call(Bench(tmp_path), 'view_run'))
+    assert '7 steps are missing' in shown and f'http://lab.local:8090/runs/{name}/video' in shown
+
+
+def test_run_status_names_the_recording(bench):
+    bench.lab['last'] = {'id': 1, 'text': 'x', 'result': 'stopped', 'steps': 4, 'recording': '2027-01-02_12-00-00'}
+    assert '2027-01-02_12-00-00' in text(call(bench, 'run_status'))
+
+
+def test_an_unknown_run_points_at_list_runs(tmp_path):
+    record(tmp_path)
+    for name in ('2020-01-01_00-00-00', '../server.json', 'yesterday'):
+        r = call(Bench(tmp_path), 'view_run', run=name)
+        assert r.is_error and 'list_runs' in text(r), name
+
+
+def test_no_recordings_yet(tmp_path):
+    assert 'No runs recorded' in text(call(Bench(tmp_path / 'none'), 'list_runs'))
+    r = call(Bench(tmp_path / 'none'), 'view_run')
+    assert r.is_error and 'No runs recorded' in text(r)

@@ -51,6 +51,14 @@ that policy for one task.</p>
     <code>picture</code> (bool, default true)</td><td>no</td><td>How the current or last run is going: lab's state, the
     model, the run's task and time so far, and the last run's result and step count, plus a picture. With
     <code>wait_s</code> it first waits that long for a running task to end.</td></tr>
+  <tr><td><code>list_runs</code></td><td><code>day</code> (string, YYYY-MM-DD, optional)</td><td>no</td><td>The policy
+    runs recorded in the last 7 days, newest first: when each started (lab's local time, which is also its name), the
+    task, how it ended, how long it took and the model.</td></tr>
+  <tr><td><code>view_run</code></td><td><code>run</code> (string: a name from <code>list_runs</code>, default
+    <code>latest</code>), <code>start_s</code> and <code>end_s</code> (numbers, default the whole run),
+    <code>frames</code> (number, default 8, up to 12)</td><td>no</td><td>Pictures the policy acted on, spread over that
+    time. Each comes with the joint angles, the gripper, the action the policy asked for and the one the arm was sent.
+    Also gives a link that plays the whole run in a browser. The homing move at the end isn't recorded.</td></tr>
   <tr><td><code>list_models</code></td><td>none</td><td>no</td><td>The checkpoints on lab, newest first, with their dates
     and which one is loaded.</td></tr>
   <tr><td><code>load_model</code></td><td><code>model</code> (string: a name from <code>list_models</code>, with or
@@ -172,6 +180,9 @@ your home network only.</p>
     until lab is idle again, and judge the result from the last run's result and a final <code>look</code>.
     <code>timeout</code> means the policy never said it was done. If the pictures show it going wrong, call
     <code>stop_run</code>.</li>
+  <li>To find out why a run failed: <code>view_run</code> with no times to see all of it, then again with
+    <code>start_s</code> and <code>end_s</code> around where it goes wrong. Compare what the picture shows with what the
+    policy asked for. If asked and applied differ, the arm's limits or someone's pad changed the action.</li>
   <li>A run homes the arm when it ends, which opens the gripper.</li>
   <li>To compare checkpoints: <code>list_models</code>, <code>load_model</code>, then the same task the same way for each.
     Loading changes the policy for everyone, so say which one you left loaded when you're done.</li>

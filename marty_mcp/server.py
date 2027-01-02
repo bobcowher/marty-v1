@@ -6,6 +6,7 @@ station, plus a scan's turn of the base. It can start a task on the VLA policy a
 A cancelled move is stopped (/api/poses/stop); a cancelled wait just stops waiting.
 """
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -32,6 +33,9 @@ HOME_TIMEOUT_S = 90.0
 LOAD_TIMEOUT_S = 120.0  # a checkpoint loads in about a second; a cold disk is slower
 MAX_WAIT_S = 120.0     # run_status(wait_s) cap: an MCP call shouldn't hang for minutes
 RUNNING = ('running', 'homing')
+MAX_LISTED = 50        # list_runs: a week of testing can be hundreds
+MAX_FRAMES = 12        # view_run: about 30 KB a picture
+RUN_NAME = re.compile(r'\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(-\d+)?')
 
 INSTRUCTIONS = """Marty is a robot arm on the user's workbench with a camera on its wrist. Use these tools to \
 see what is physically in front of them instead of asking them to describe it. look() moves nothing, so start \
@@ -39,7 +43,9 @@ there; look_from() and scan() move the arm, which their hands or a half-built pr
 only when another view would help. Frames are 640x360 with focus fixed at far: say when something is too small \
 or blurred to read rather than guessing. run_task() hands the arm to a learned policy for one task; follow it with \
 run_status(wait_s=...) and stop_run() if it goes wrong; list_models() and load_model() switch the policy \
-between runs. Full docs: the station's /docs page."""
+between runs. When a run fails, view_run() shows why: the pictures the policy acted on, with what it asked for and \
+what the arm did at each; look at the whole run first, then narrow start_s and end_s to where it goes wrong. \
+list_runs() has the last week's. Full docs: the station's /docs page."""
 
 LOOKS = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 MOVES = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
@@ -231,13 +237,40 @@ def describe_run(status, now=time.time):
                      + (" and is homing the arm." if status['state'] == 'homing' else "."))
     last = status.get('last')
     if last:
-        lines.append(f"Last run: {last['id']} ({last['text']!r}) ended {last['result']!r} after {last['steps']} steps.")
+        lines.append(f"Last run: {last['id']} ({last['text']!r}) ended {last['result']!r} after {last['steps']} steps."
+                     + (f" view_run({last['recording']!r}) shows it." if last.get('recording') else ""))
     return ' '.join(lines)
+
+
+def listed(run):
+    """One recorded run as a line."""
+    length = 'length unknown' if run.get('seconds') is None else f"{run['seconds']:.1f} s"
+    model = (run.get('model') or 'no model').rsplit('/', 1)[-1]
+    return f"{run['name']}  {run['task']!r}  {run['result']}, {length}, {model}, from {run.get('source') or 'unknown'}"
+
+
+def spread(steps, n):
+    """n of steps, evenly spaced, with the first and the last."""
+    if n >= len(steps):
+        return steps
+    if n == 1:
+        return [steps[len(steps) // 2]]
+    return [steps[round(i * (len(steps) - 1) / (n - 1))] for i in range(n)]
+
+
+def describe_step(s):
+    def action(a):
+        return 'none' if a is None else '[' + ', '.join('?' if v is None else f'{v:.2f}' for v in a) + ']'
+    joints = ', '.join(f"{n} {'unknown' if a is None else f'{a:.0f}'}" for n, a in zip(JOINT_NAMES, s['joints']))
+    gripper = 'unknown' if s['gripper'] is None else f"{s['gripper']:.2f} (0 open, 1 closed)"
+    return (f"{s['t']:.2f} s, step {s['step']}. Joints: {joints}. Gripper {gripper}.\n"
+            f"Asked: {action(s['asked'])}. Applied: {action(s['applied'])}.")
 
 
 def build(station='http://lab.local:8090', fetch=None):
     """The MCP server. fetch(method, path, body) -> (status, headers, bytes), for tests."""
-    fetch = fetch or http_fetch(station.rstrip('/'))
+    station = station.rstrip('/')
+    fetch = fetch or http_fetch(station)
     server = MCPServer('marty', instructions=INSTRUCTIONS)
     moving = threading.Lock()  # one move at a time; looks and run checks never wait behind one
 
@@ -358,6 +391,54 @@ def build(station='http://lab.local:8090', fetch=None):
                 f"(it predicts {model_now.get('chunk_size')} steps; {status.get('execute_steps')} run per plan).")
     load_model_ = tool(load_model_body)
 
+    def recordings(st):
+        status, reply = st.json('GET', '/api/runs')
+        if status != 200:
+            raise ToolError(f"No recordings: {reply.get('error', f'HTTP {status}')}.")
+        return reply['runs']
+
+    def list_runs_body(st, day):
+        runs = [r for r in recordings(st) if day is None or r['name'].startswith(day.strip() + '_')]
+        if not runs:
+            return "No runs recorded" + (f" on {day}." if day else " yet.")
+        lines = [listed(r) for r in runs[:MAX_LISTED]]
+        if len(runs) > MAX_LISTED:
+            lines.append(f"... and {len(runs) - MAX_LISTED} older. Give a day (YYYY-MM-DD) to see them.")
+        return '\n'.join(["Recorded runs, newest first (named by lab's local time):", *lines])
+    list_runs_ = tool(list_runs_body)
+
+    def view_run_body(st, run, start_s, end_s, frames):
+        name = run.strip().replace(' ', '_').replace(':', '-')
+        if name == 'latest':
+            runs = recordings(st)
+            if not runs:
+                raise ToolError("No runs recorded yet.")
+            name = runs[0]['name']
+        status, reply = st.json('GET', f'/api/runs/{name}') if RUN_NAME.fullmatch(name) else (404, {})
+        if status != 200:
+            raise ToolError(f"There's no recorded run {run!r}. list_runs() shows what there is.")
+        found = reply['run']
+        about = [listed(found)]
+        if found.get('dropped'):
+            about.append(f"{found['dropped']} steps are missing: the disk couldn't keep up.")
+        about.append(f"Video, for the user to open: {station}/runs/{name}/video")
+        steps = found['steps']
+        if not steps:
+            return [*about, "It has no pictures: it ended before the first one."]
+        lo, hi = start_s or 0.0, float('inf') if end_s is None else end_s
+        shown = [s for s in steps if lo <= s['t'] <= hi]
+        if not shown:
+            raise ToolError(f"Nothing between {lo:g} and {hi:g} s: the run is {steps[-1]['t']:.1f} s long.")
+        if frames > MAX_FRAMES:
+            about.append(f"Showing {MAX_FRAMES} pictures: {MAX_FRAMES} is the most in one call.")
+        out = ['\n'.join(about)]
+        for s in spread(shown, min(max(frames, 1), MAX_FRAMES)):
+            status, _, jpeg = st.fetch('GET', f"/api/runs/{name}/frame/{s['step']}")
+            out.append(describe_step(s))
+            out.append(Image(data=jpeg, format='jpeg') if status == 200 else f"(No picture: HTTP {status})")
+        return out
+    view_run_ = tool(view_run_body)
+
     @server.tool(annotations=LOOKS, structured_output=False)
     async def look():
         """See what marty's wrist camera sees right now. Moves nothing."""
@@ -394,6 +475,21 @@ def build(station='http://lab.local:8090', fetch=None):
         """How the current or last run is going, with a picture. wait_s (up to 120) first waits for a
         running task to end, so you needn't poll. Moves nothing."""
         return await run_status_(wait_s, picture)
+
+    @server.tool(annotations=LOOKS, structured_output=False)
+    async def list_runs(day: str | None = None):
+        """The policy runs recorded in the last week, newest first: when, the task, how each ended, how long it
+        took and the model. day (YYYY-MM-DD) shows only that day's. Moves nothing."""
+        return await list_runs_(day)
+
+    @server.tool(annotations=LOOKS, structured_output=False)
+    async def view_run(run: str = 'latest', start_s: float | None = None, end_s: float | None = None,
+                       frames: int = 8):
+        """See why a run went the way it did: pictures the policy acted on, each with the joints, the gripper, the
+        action it asked for and the one the arm was sent ([base, shoulder, elbow, tilt, rotate, gripper], -1..1).
+        run is a name from list_runs. frames (up to 12) are spread over start_s..end_s, or the whole run: start
+        wide, then narrow the range to where it goes wrong. Moves nothing."""
+        return await view_run_(run, start_s, end_s, frames)
 
     @server.tool(annotations=LOOKS, structured_output=False)
     async def list_models():
