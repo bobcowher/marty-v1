@@ -3,8 +3,9 @@
 One folder per run, named by this machine's local time:
 
     run.json       what ran and how it ended; no result while it runs (or if the server died)
-    frames.mjpeg   the JPEGs the policy acted on, one after another, as marty sent them
-    steps.jsonl    a line per step: what the policy saw, what it asked for, what the arm did
+    frames.mjpeg   the JPEG at every step, one after another, as marty sent them (the policy
+                   looks at one in every execute_steps)
+    steps.jsonl    a line per step: the joints, what the policy asked for, what the arm did
 
 These are not demos: nothing here goes near the dataset. Recording must never cost a run
 anything, so the server only names it and queues each step; a thread does everything that
