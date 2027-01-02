@@ -1,5 +1,6 @@
 """vla_server.core against a fake policy and a fake arm: no ZMQ, no torch, no marty."""
 
+import json
 import os
 import threading
 
@@ -7,6 +8,7 @@ import pytest
 
 from vla_server.core import (GuardedEnv, RunEnded, VlaServer, list_checkpoints, read_state,
                              run_command, write_state)
+from vla_server.recorder import RunRecorder
 
 STEP_LIMIT = 50
 
@@ -20,16 +22,23 @@ class FakeEnv:
         self.obs_age_ms = 20.0
         self.client_name, self.state = 'vla@test', {}
 
+    def seen(self):
+        """(obs, info) after self.steps steps, as MartyEnv gives them; its JPEG says which."""
+        return ({'frame': None, 'joint_pos': [float(self.steps)] * 6},
+                {'state_t': self.steps / 20, 'jpeg': b'frame %d' % self.steps, 'applied_action': None,
+                 'action_source': 'client', 'frame_age_ms': self.frame_age_ms,
+                 'obs_age_ms': self.obs_age_ms, 'state': self.state})
+
     def observe(self):
         self.observes += 1
         if self.observe_error:
             raise self.observe_error
-        return {'frame': None}, {}
+        return self.seen()
 
     def step(self, action):
         self.steps += 1
-        return {'frame': None}, 0.0, False, False, {'frame_age_ms': self.frame_age_ms,
-                                                    'obs_age_ms': self.obs_age_ms, 'state': self.state}
+        obs, info = self.seen()
+        return obs, 0.0, False, False, info
 
     def reset(self):
         self.resets += 1
@@ -556,3 +565,88 @@ def test_another_client_being_locked_out_does_not_end_the_run():
     env = FakeEnv()
     env.client_name, env.state = 'vla@test', {'homing': False, 'control': {'locked_out': ['station@x']}}
     assert run_command(FakeAgent(stop_after=3), env, 'x', never) == ('done', 3)
+
+
+# ---- recordings ---------------------------------------------------------------------------
+
+def recorded_server(tmp_path, agent, env=None):
+    env = env or FakeEnv()
+    server = VlaServer(lambda host: env, recorder=RunRecorder(str(tmp_path / 'runs'), free=lambda: 1e12))
+    server.set_agent(agent, checkpoint='/models/pick.pth')
+    checkin(server)
+    return server
+
+
+def recording(server, tmp_path):
+    """(run.json, [(step line, its frame)]) of the last run."""
+    server.recorder._current.join(5)
+    folder = tmp_path / 'runs' / server.handle({'kind': 'status'})['last']['recording']
+    frames = (folder / 'frames.mjpeg').read_bytes()
+    rows = [json.loads(line) for line in (folder / 'steps.jsonl').read_text().splitlines()]
+    return json.loads((folder / 'run.json').read_text()), [(r, frames[r['frame'][0]:sum(r['frame'])]) for r in rows]
+
+
+def test_every_run_is_recorded_from_its_first_observation(tmp_path):
+    server = recorded_server(tmp_path, FakeAgent(stop_after=3))
+    run(server)
+    finish(server)
+    meta, rows = recording(server, tmp_path)
+    assert meta['result'] == 'done' and meta['steps'] == 3 and meta['model'] == '/models/pick.pth'
+    assert [(r['step'], frame) for r, frame in rows] == [(i, b'frame %d' % i) for i in range(4)]
+    assert [r['asked'] is None for r, _ in rows] == [False, False, False, True]
+
+
+def test_a_stopped_run_keeps_the_frame_it_stopped_on(tmp_path):
+    env = FakeEnv()
+    env.frame_age_ms = 5000.0
+    server = recorded_server(tmp_path, FakeAgent(), env)
+    run(server)
+    finish(server)
+    meta, rows = recording(server, tmp_path)
+    assert meta['result'] == 'lost marty'
+    assert [frame for _, frame in rows] == [b'frame 0', b'frame 1']
+
+
+def test_a_run_that_fails_before_any_picture_is_still_listed(tmp_path):
+    env = FakeEnv()
+    env.observe_error = TimeoutError('no frames')
+    server = recorded_server(tmp_path, FakeAgent(), env)
+    run(server)
+    finish(server)
+    meta, rows = recording(server, tmp_path)
+    assert meta['result'] == 'error: no frames' and rows == []
+
+
+def test_status_names_the_recording(tmp_path):
+    gate = threading.Event()
+    server = recorded_server(tmp_path, FakeAgent(stop_after=1, gate=gate))
+    run(server)
+    name = server.handle({'kind': 'status'})['run']['recording']
+    assert name in os.listdir(tmp_path / 'runs')
+    gate.set()
+    finish(server)
+    assert server.handle({'kind': 'status'})['last']['recording'] == name
+
+
+def test_a_broken_recorder_does_not_stop_a_run(rig):
+    server, _, envs = rig
+
+    class Broken:
+        def start(self, run, model):
+            raise RuntimeError('broken')
+    server.recorder = Broken()
+    server.set_agent(FakeAgent(stop_after=2), checkpoint='/models/pick.pth')
+    checkin(server)
+    run(server)
+    finish(server)
+    last = server.handle({'kind': 'status'})['last']
+    assert (last['result'], last['recording']) == ('done', None)
+
+
+def test_runs_without_a_recorder_say_so(rig):
+    server, _, _ = rig
+    server.set_agent(FakeAgent(stop_after=2), checkpoint='/models/pick.pth')
+    checkin(server)
+    run(server)
+    finish(server)
+    assert server.handle({'kind': 'status'})['last']['recording'] is None

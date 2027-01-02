@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from vla_server.__main__ import AgentSwitcher, build_agent, chunk_size_of
+from vla_server.__main__ import AgentSwitcher, build_agent, chunk_size_of, sweep_loop
 
 
 def fake_agent_module(tmp_path, monkeypatch):
@@ -88,3 +88,21 @@ def test_a_checkpoint_that_fails_to_load_leaves_the_old_agent_in_place():
     with pytest.raises(RuntimeError):
         rig.switch('c.pth')
     assert rig.server.agent is old
+
+
+def test_old_recordings_are_cleared_at_start_and_every_hour_whatever_fails():
+    calls, sleeps = [], []
+
+    class Recorder:
+        def sweep(self):
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError('unreadable')
+
+    def sleep(s):
+        sleeps.append(s)
+        if len(sleeps) == 2:
+            raise SystemExit
+    with pytest.raises(SystemExit):
+        sweep_loop(Recorder(), sleep)
+    assert len(calls) == 2 and sleeps == [3600.0, 3600.0]

@@ -83,6 +83,7 @@ With MS1+MS2 jumpered (matching other slots), DRV8825 runs at 1/8 microstepping.
 - `marty_gym/` — `MartyEnv`, a Gym env on `Marty`, plus the wire protocol and pad mapping it shares with main.py
 - `station/` — the web app, run where demos are collected (`./station.sh`, http://localhost:8090): the HUD, this machine's pad driving the arm, and the demo recorder. Talks to marty over the network; marty runs no web server
 - `marty_mcp/` — agent tools (MCP): see the workspace, go to saved poses, run a task and follow it (see Poses)
+- `vla_server/` — on lab, runs the learned policy on a typed or spoken command. Every run is recorded by `recorder.py` in `runs/` beside `--state-file` (`/var/lib/marty-vla/runs` on lab), one folder per run named by lab's local time: `frames.mjpeg` (the pictures the policy acted on), `steps.jsonl` (per step: joints, gripper, the action it asked for and the one the arm was sent) and `run.json` (task, model, result). Kept 7 days (`--keep-runs-days`, 0 for none). They are never training data
 - `pyproject.toml` — pip-installs `marty_gym`, `marty_client` and `station` (`pip install -e '.[station]'` for the station's extras)
 - `tools/` — run by hand from the repo root, e.g. `python -m tools.encoder_check`
   - `check_home.py` — `deploy.sh` runs it to refuse a flash unless the arm is at home

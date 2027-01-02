@@ -10,12 +10,13 @@ import os
 import socket
 import sys
 import threading
-
+import time
 
 from marty_gym.protocol import INBOX_PORT
 from vla_server.core import EXECUTE_STEPS, VlaServer, is_checkpoint, read_state
 from vla_server.fetch import BEEKEEPER, PROJECT, fetch_loop
 from vla_server.gpu import check_gpu, use_gpu
+from vla_server.recorder import RunRecorder
 from vla_server.wire import bind_inbox, serve
 
 
@@ -80,6 +81,19 @@ def load_agent(vla_repo, checkpoint):
     return agent
 
 
+SWEEP_EVERY_S = 3600.0
+
+
+def sweep_loop(recorder, sleep=time.sleep):
+    """Delete expired recordings now and every hour."""
+    while True:
+        try:
+            recorder.sweep()
+        except Exception as e:  # e.g. the folder is unreadable: try again in an hour
+            print(f"Couldn't clear old recordings: {e}", flush=True)
+        sleep(SWEEP_EVERY_S)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--vla-repo', default='~/pythonprojects/marty-v1-vla')
@@ -92,13 +106,17 @@ def main(argv=None):
     p.add_argument('--port', type=int, default=INBOX_PORT)
     p.add_argument('--beekeeper', default=BEEKEEPER,
                    help="where finished training runs' models are fetched from ('' to not fetch)")
+    p.add_argument('--keep-runs-days', type=float, default=7.0,
+                   help="days each run's recording is kept, in runs/ beside --state-file (0: record none)")
     args = p.parse_args(argv)
 
     use_gpu(args.gpu)  # before torch is imported anywhere
     dirs = args.checkpoint_dir or [os.path.join(args.vla_repo, 'checkpoints')]
     state_file = os.path.expanduser(args.state_file)
+    recorder = RunRecorder(os.path.join(os.path.dirname(state_file), 'runs'), keep_days=args.keep_runs_days)
+    threading.Thread(target=sweep_loop, args=(recorder,), daemon=True).start()
     server = VlaServer(open_marty, apply_checkpoint=lambda path: switch(path),
-                       checkpoint_dirs=dirs, state_file=state_file)
+                       checkpoint_dirs=dirs, state_file=state_file, recorder=recorder)
     switch = AgentSwitcher(server, build=lambda chunk: build_agent(args.vla_repo, chunk))
     sock = bind_inbox(args.port)
     stop = threading.Event()
