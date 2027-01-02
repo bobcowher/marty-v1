@@ -20,15 +20,18 @@ from vla_server.cli import DEFAULT_LAB, request
 from station.control import ControlLoop, SnapshotPad, say
 from station.links import TaskLinks
 from station.recorder import DemoRecorder, git_commit
+from station.runs import RunStore
 from vla_server.checkin import address_toward, checkin_loop
 
 CONTROL_HZ = 20
+RUNS = '/var/lib/marty-vla/runs'   # where lab's VLA server keeps its recordings
 
 
 def make_station(marty, pad=None, root='dataset', no_gripper=False, video_min_gap_s=0.0, robot='marty',
-                 lab=None):
+                 lab=None, runs=RUNS):
     """(Flask app, ControlLoop) on one Marty connection. The loop isn't started.
     lab: the VLA server's host:port for the RUN tab (None: the tab says no lab).
+    runs: the folder the VLA server on this machine records its runs in.
     pad: a BrowserPad (the default: the page's pad drives, station/browser_pad.py)."""
     from marty_gym.env import MartyEnv
     import marty_v1_data
@@ -62,7 +65,7 @@ def make_station(marty, pad=None, root='dataset', no_gripper=False, video_min_ga
         return result
 
     app = create_app(marty, pad_info=pad.info, video_min_gap_s=video_min_gap_s,
-                     stats=dataset.summary, rename=rename, links=links,
+                     stats=dataset.summary, rename=rename, links=links, runs=RunStore(runs),
                      get_phrases=dataset.phrases, set_phrases=dataset.set_phrases,
                      vla=(lambda msg: request(lab, msg)) if lab else None, set_mode=recorder.set_mode,
                      home=recorder.request_home, go_pose=recorder.request_pose, pose_progress=recorder.pose_progress,
@@ -109,6 +112,7 @@ def main():
     parser.add_argument('--root', default='dataset', help="where demo shards go")
     parser.add_argument('--no-gripper', action='store_true', help="the gripper is out: its action stays 0")
     parser.add_argument('--lab', default=DEFAULT_LAB, help="the VLA server (host:port) for the RUN tab")
+    parser.add_argument('--runs', default=RUNS, help="the VLA server's recordings folder (only read)")
     parser.add_argument('--no-relay', action='store_true',
                         help="don't serve marty's ports here (a second station on this machine)")
     parser.add_argument('--video-fps', type=float, default=0,
@@ -120,7 +124,7 @@ def main():
     marty = Marty(args.robot, role='station')
     app, loop = make_station(marty, root=args.root, no_gripper=args.no_gripper,
                              video_min_gap_s=1.0 / args.video_fps if args.video_fps else 0.0,
-                             robot=args.robot, lab=args.lab)
+                             robot=args.robot, lab=args.lab, runs=args.runs)
     relay = None if args.no_relay else start_relay(marty, args.robot, args.lab)
     loop.start()
     print(f"Station for {args.robot}: http://localhost:{args.port}"

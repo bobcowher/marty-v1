@@ -25,10 +25,16 @@ NOT_RESPONDING = 'main.py not responding'
 FRAME_WAIT_S = 2.0           # /api/frame?after=: how long to wait for a newer picture
 
 
+def jpeg_part(jpeg):
+    """One frame of a multipart/x-mixed-replace video."""
+    return (b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ' + str(len(jpeg)).encode()
+            + b'\r\n\r\n' + jpeg + b'\r\n')
+
+
 def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT_S, video_min_gap_s=0.0,
                stats=lambda: {'total': {'demos': 0, 'today': 0, 'seconds': 0.0}, 'tasks': []},
                rename=None, get_phrases=None, set_phrases=None, vla=None, set_mode=None, home=None,
-               pad_update=None, go_pose=None, pose_progress=None, links=None):
+               pad_update=None, go_pose=None, pose_progress=None, links=None, runs=None):
     """marty: a marty_client.Marty. pad_info(): the station pad as the page shows it, or None.
     stats(): the dataset summary (marty_v1_data.Dataset.summary of the recording root).
     rename(task, description): relabel a task folder's demos (Dataset.rename_task);
@@ -43,6 +49,7 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     go_pose(name, base_offset): send the arm to a saved pose, its base turned base_offset degrees;
     an id for pose_progress(id) -> {'status', 'reason'}; raises RuntimeError mid-demo.
     links: the linked tasks (station.links.TaskLinks).
+    runs: the policy runs' recordings (station.runs.RunStore).
     pad_update(msg, host): one update from the page's pad (station.browser_pad.BrowserPad.update)."""
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     req_lock = threading.Lock()
@@ -214,6 +221,53 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
             return ask_lab({'kind': 'stop'})
         abort(404)
 
+    # Recordings of policy runs, which the VLA server writes on this machine
+    def with_result(run, current):
+        """A run without an end is either the one going now or one the server died in."""
+        return {**run, 'result': run['result'] or ('in progress' if run['name'] == current else 'interrupted')}
+
+    def current_recording():
+        reply = vla({'kind': 'status'}) if vla else {}
+        return (reply.get('run') or {}).get('recording')
+
+    def recorded(read):
+        """read()'s answer, or 404 when there is no such recording."""
+        if runs is None:
+            return jsonify({'ok': False, 'error': 'this station has no recordings folder'}), 404
+        try:
+            return read()
+        except KeyError:
+            return jsonify({'ok': False, 'error': 'no such recording'}), 404
+
+    @app.get('/api/runs')
+    def runs_list():
+        def read():
+            found = runs.list()
+            current = current_recording() if any(not r['result'] for r in found) else None
+            return jsonify({'ok': True, 'runs': [with_result(r, current) for r in found]})
+        return recorded(read)
+
+    @app.get('/api/runs/<name>')
+    def runs_get(name):
+        def read():
+            run = runs.get(name)
+            return jsonify({'ok': True, 'run': with_result(run, None if run['result'] else current_recording())})
+        return recorded(read)
+
+    @app.get('/api/runs/<name>/frame/<int:step>')
+    def runs_frame(name, step):
+        return recorded(lambda: Response(runs.frame(name, step), mimetype='image/jpeg'))
+
+    @app.get('/runs/<name>/video')
+    def runs_video(name):
+        """The run in a browser, at the speed it happened; it stops on the last frame."""
+        def read():
+            runs.get(name)      # a 404 now rather than an empty video
+            return Response((jpeg_part(jpeg) for jpeg in runs.play(name)),
+                            mimetype='multipart/x-mixed-replace; boundary=frame',
+                            headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+        return recorded(read)
+
     @app.post('/api/pad')
     def pad():
         if pad_update is None:
@@ -381,8 +435,7 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
                 if now - sent_at < video_min_gap_s:
                     continue  # too soon after the last one: skip it
                 sent_at = now
-                yield (b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '
-                       + str(len(frame.jpeg)).encode() + b'\r\n\r\n' + frame.jpeg + b'\r\n')
+                yield jpeg_part(frame.jpeg)
         return Response(parts(), mimetype='multipart/x-mixed-replace; boundary=frame',
                         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
