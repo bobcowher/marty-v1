@@ -25,20 +25,30 @@ class RunEnded(Exception):
 
 
 class GuardedEnv:
-    """The env the policy steps, asking check() before every step whether to go on."""
+    """The env the policy steps, asking check() before every step whether to go on.
+    recording (vla_server/recorder.py), if any, gets every step; it never blocks or raises."""
 
-    def __init__(self, env, check):
+    def __init__(self, env, check, recording=None):
         self._env = env
         self._check = check
+        self._recording = recording
+        self.seen = (None, None)   # the newest (obs, info): what the policy acts on next
         self.steps = 0
+
+    def observe(self):
+        self.seen = self._env.observe()
+        return self.seen
 
     def step(self, action):
         reason = self._check()
         if reason:
             raise RunEnded(reason)
         out = self._env.step(action)
-        self.steps += 1
         info = out[4]
+        if self._recording is not None:
+            self._recording.step(self.steps, *self.seen, action, info)
+        self.seen = (out[0], info)
+        self.steps += 1
         if max(info['frame_age_ms'], info['obs_age_ms']) > STALE_MS:
             raise RunEnded('lost marty')  # don't drive on a frozen picture or state
         # Someone homed the arm: that ends the command. main.py ignores our actions from then
@@ -52,13 +62,20 @@ class GuardedEnv:
         return getattr(self._env, name)
 
 
-def run_command(agent, env, text, check, on_home=lambda: None):
+def run_command(agent, env, text, check, on_home=lambda: None, recording=None):
     """Run one command; returns (result, steps). Never raises.
 
     Homes after done or timeout; check() can end the homing too (STOP, lost marty)."""
-    guarded = GuardedEnv(env, check)
+    guarded = GuardedEnv(env, check, recording)
+    result, steps = _run_guarded(agent, guarded, env, text, check, on_home)
+    if recording is not None:
+        recording.finish(result, steps, *guarded.seen)
+    return result, steps
+
+
+def _run_guarded(agent, guarded, env, text, check, on_home):
     try:
-        obs, _ = env.observe()
+        obs, _ = guarded.observe()
         _, stop_at = agent.rollout(guarded, obs, text)
     except RunEnded as e:
         return e.reason, guarded.steps
@@ -122,12 +139,13 @@ class VlaServer:
 
     apply_checkpoint(path) loads a checkpoint's weights into the agent (raises if it can't);
     checkpoint_dirs are listed for the page; the last good load and the settings are kept in
-    state_file.
+    state_file. recorder (recorder.RunRecorder) saves every run; None saves none.
     """
 
     def __init__(self, open_env, clock=time.monotonic, checkin_timeout_s=6.0,
-                 apply_checkpoint=None, checkpoint_dirs=(), state_file=None):
+                 apply_checkpoint=None, checkpoint_dirs=(), state_file=None, recorder=None):
         self.agent = None
+        self.recorder = recorder
         self.run_thread = None
         self.load_thread = None
         self._apply = apply_checkpoint
@@ -203,9 +221,18 @@ class VlaServer:
                      'execute_steps': steps, 'started': time.time(), 'steps': 0, 'result': None}
         self._next_id += 1
         self._stop = False
-        self.run_thread = threading.Thread(target=self._run_worker, args=(self._env,), daemon=True)
+        recording = self._start_recording()
+        self._run['recording'] = recording.name if recording else None
+        self.run_thread = threading.Thread(target=self._run_worker, args=(self._env, recording), daemon=True)
         self.run_thread.start()
         return {'ok': True, 'id': self._run['id']}
+
+    def _start_recording(self):
+        try:
+            return self.recorder.start(self._run, self._model['path']) if self.recorder else None
+        except Exception:  # the run matters more than its recording
+            traceback.print_exc()
+            return None
 
     def _execute_steps(self):
         """The setting, capped at what the loaded model predicts."""
@@ -223,7 +250,7 @@ class VlaServer:
             write_state(self._state_file, execute_steps=steps)
         return {'ok': True, 'execute_steps': steps}
 
-    def _run_worker(self, env):
+    def _run_worker(self, env, recording=None):
         def check():
             with self._lock:
                 if self._stop:
@@ -237,7 +264,8 @@ class VlaServer:
                 self._homing = True
 
         print(f"RUN {self._run['id']}: {self._run['text']}", flush=True)
-        result, steps = run_command(self.agent, env, self._run['text'], check, on_home)  # never raises
+        result, steps = run_command(self.agent, env, self._run['text'], check, on_home,
+                                    recording)  # never raises
         with self._lock:
             self._run.update(result=result, steps=steps)
             print(f"RUN {self._run['id']}: {result} after {steps} steps", flush=True)
