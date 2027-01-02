@@ -222,13 +222,25 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
         abort(404)
 
     # Recordings of policy runs, which the VLA server writes on this machine
-    def with_result(run, current):
-        """A run without an end is either the one going now or one the server died in."""
-        return {**run, 'result': run['result'] or ('in progress' if run['name'] == current else 'interrupted')}
+    def with_result(run, lab):
+        """A run with no result of its own is going now, has just ended, or the server died in it.
+        lab: the VLA server's status."""
+        if run['result']:
+            return run
+        now, last = lab.get('run') or {}, lab.get('last') or {}
+        if not lab.get('ok'):
+            result = "no result yet (the VLA server isn't answering)"
+        elif now.get('recording') == run['name']:
+            result = 'in progress'
+        elif last.get('recording') == run['name']:
+            result = last['result']
+        else:
+            result = 'interrupted'
+        return {**run, 'result': result}
 
-    def current_recording():
-        reply = vla({'kind': 'status'}) if vla else {}
-        return (reply.get('run') or {}).get('recording')
+    def lab_status(found):
+        """The VLA server's status if any of these runs needs it (see with_result)."""
+        return vla({'kind': 'status'}) if vla and not all(r['result'] for r in found) else {}
 
     def recorded(read):
         """read()'s answer, or 404 when there is no such recording."""
@@ -243,15 +255,15 @@ def create_app(marty, pad_info=lambda: None, home_timeout_s=HOME_GRIPPER_TIMEOUT
     def runs_list():
         def read():
             found = runs.list()
-            current = current_recording() if any(not r['result'] for r in found) else None
-            return jsonify({'ok': True, 'runs': [with_result(r, current) for r in found]})
+            lab = lab_status(found)
+            return jsonify({'ok': True, 'runs': [with_result(r, lab) for r in found]})
         return recorded(read)
 
     @app.get('/api/runs/<name>')
     def runs_get(name):
         def read():
             run = runs.get(name)
-            return jsonify({'ok': True, 'run': with_result(run, None if run['result'] else current_recording())})
+            return jsonify({'ok': True, 'run': with_result(run, lab_status([run]))})
         return recorded(read)
 
     @app.get('/api/runs/<name>/frame/<int:step>')

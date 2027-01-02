@@ -56,8 +56,10 @@ that policy for one task.</p>
     task, how it ended, how long it took and the model.</td></tr>
   <tr><td><code>view_run</code></td><td><code>run</code> (string: a name from <code>list_runs</code>, default
     <code>latest</code>), <code>start_s</code> and <code>end_s</code> (numbers, default the whole run),
-    <code>frames</code> (number, default 8, up to 12)</td><td>no</td><td>Pictures the policy acted on, spread over that
+    <code>frames</code> (number, default 8, up to 12)</td><td>no</td><td>Pictures from the run, spread over that
     time. Each comes with the joint angles, the gripper, the action the policy asked for and the one the arm was sent.
+    The policy plans several steps (STEPS PER PLAN) from one picture, so each caption says whether it looked at that
+    picture or which one its action was planned from.
     Also gives a link that plays the whole run in a browser. The homing move at the end isn't recorded.</td></tr>
   <tr><td><code>list_models</code></td><td>none</td><td>no</td><td>The checkpoints on lab, newest first, with their dates
     and which one is loaded.</td></tr>
@@ -181,8 +183,10 @@ your home network only.</p>
     <code>timeout</code> means the policy never said it was done. If the pictures show it going wrong, call
     <code>stop_run</code>.</li>
   <li>To find out why a run failed: <code>view_run</code> with no times to see all of it, then again with
-    <code>start_s</code> and <code>end_s</code> around where it goes wrong. Compare what the picture shows with what the
-    policy asked for. If asked and applied differ, the arm's limits or someone's pad changed the action.</li>
+    <code>start_s</code> and <code>end_s</code> around where it goes wrong. Compare what the policy asked for with
+    the picture it was planned from, which the caption names: a good plan can be out of date a few steps later. If the
+    applied action is smaller than the asked one, the arm's limits cut it; if there is none, the caption says who was
+    driving instead.</li>
   <li>A run homes the arm when it ends, which opens the gripper.</li>
   <li>To compare checkpoints: <code>list_models</code>, <code>load_model</code>, then the same task the same way for each.
     Loading changes the policy for everyone, so say which one you left loaded when you're done.</li>

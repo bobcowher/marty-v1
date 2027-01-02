@@ -1,5 +1,6 @@
 """The agent tools, called through a real MCP client against the real station app (FakeMarty
 behind it, and fakes for the recorder's pose moves and lab's VLA server)."""
+import json
 import threading
 import time
 from pathlib import Path
@@ -385,3 +386,70 @@ def test_no_recordings_yet(tmp_path):
     assert 'No runs recorded' in text(call(Bench(tmp_path / 'none'), 'list_runs'))
     r = call(Bench(tmp_path / 'none'), 'view_run')
     assert r.is_error and 'No runs recorded' in text(r)
+
+
+def edit_steps(tmp_path, name, change):
+    path = tmp_path / name / 'steps.jsonl'
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    for r in rows:
+        change(r)
+    path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+
+
+def captions(result):
+    return [c.text for c in result.content if c.type == 'text' and ' s, step' in c.text]
+
+
+def test_captions_say_which_pictures_the_policy_looked_at(tmp_path):
+    """It looks once every execute_steps steps (8 here) and acts on that plan in between."""
+    record(tmp_path, steps=20)
+    r = call(Bench(tmp_path), 'view_run', start_s=0.4, end_s=0.55, frames=4)
+    looked, *planned = captions(r)
+    assert 'step 8' in looked and 'The policy looked at this picture' in looked
+    assert len(planned) == 3 and all('planned from the picture at step 8 (0.40 s)' in c for c in planned)
+    assert '8 steps per plan' in text(r)
+
+
+def test_a_wide_view_prefers_pictures_the_policy_looked_at(tmp_path):
+    record(tmp_path, steps=100)
+    *seen, last = captions(call(Bench(tmp_path), 'view_run'))
+    assert all('The policy looked at this picture' in c for c in seen)
+    assert 'step 100' in last and 'The run ended here' in last
+
+
+def test_a_plan_cut_by_the_range_still_names_its_picture(tmp_path):
+    record(tmp_path, steps=20)
+    assert 'planned from the picture at step 8 (0.40 s)' in text(call(Bench(tmp_path), 'view_run', start_s=0.5, end_s=0.5))
+
+
+@pytest.mark.parametrize('driver, says', [('pad', "the robot's own pad was driving"), ('homing', 'the arm was homing'),
+                                          ('pose', 'the arm was going to a saved pose'), (None, 'the arm was sent nothing')])
+def test_captions_say_why_an_action_was_not_applied(tmp_path, driver, says):
+    name = record(tmp_path, steps=1)
+    edit_steps(tmp_path, name, lambda r: r.update(applied=None, driver=driver))
+    caption = captions(call(Bench(tmp_path), 'view_run'))[0]
+    assert f'Applied: none, {says}' in caption
+
+
+def test_captions_flag_an_old_picture(tmp_path):
+    name = record(tmp_path, steps=1)
+    assert 'behind' not in text(call(Bench(tmp_path), 'view_run'))
+    edit_steps(tmp_path, name, lambda r: r.update(frame_age_ms=900.0))
+    assert 'The picture was 0.9 s behind' in text(call(Bench(tmp_path), 'view_run'))
+
+
+def test_an_unrecorded_run_is_not_mistaken_for_an_older_one(tmp_path):
+    record(tmp_path)
+    bench = Bench(tmp_path)
+    bench.lab['last'] = {'id': 9, 'text': 'stack them', 'result': 'timeout', 'steps': 42, 'recording': None}
+    assert 'not recorded' in text(call(bench, 'run_status'))
+    latest = text(call(bench, 'view_run'))
+    assert "newest run ('stack them') was not recorded" in latest and 'older' in latest
+    assert 'not recorded' not in text(call(bench, 'view_run', run='2027-01-02_12-00-00'))
+
+
+def test_an_older_vla_server_gets_no_warning(tmp_path):
+    record(tmp_path)
+    bench = Bench(tmp_path)
+    bench.lab['last'] = {'id': 9, 'text': 'x', 'result': 'timeout', 'steps': 42}   # no 'recording' at all
+    assert 'not recorded' not in text(call(bench, 'run_status')) + text(call(bench, 'view_run'))

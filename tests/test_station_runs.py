@@ -18,9 +18,10 @@ def seen(i):
              'applied_action': [0.25] * 6, 'action_source': 'client'})
 
 
-def record(root, at=NOON, steps=3, task='pick up the cube', result='stopped', finish=True):
+def record(root, at=NOON, steps=3, task='pick up the cube', result='stopped', finish=True, recorder=None):
     """A run of steps steps (and its last observation) recorded at `at`; its name."""
-    rec = RunRecorder(str(root), now=lambda: at, free=lambda: 1e12).start(
+    recorder = recorder or RunRecorder(str(root), now=lambda: at, free=lambda: 1e12)
+    rec = recorder.start(
         {'text': task, 'source': 'agent', 'execute_steps': 8, 'started': at}, '/models/pick.pth')
     for i in range(steps):
         rec.step(i, *seen(i), [0.5] * 6, seen(i + 1)[1])
@@ -29,14 +30,19 @@ def record(root, at=NOON, steps=3, task='pick up the cube', result='stopped', fi
         rec.join(5)
     else:
         deadline = time.monotonic() + 5
-        while len(RunStore(str(root)).get(rec.name)['steps']) < steps and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            runs = RunStore(str(root)).list()
+            if runs and len(RunStore(str(root)).get(rec.name)['steps']) >= steps:
+                break
             time.sleep(0.01)
     return rec.name
 
 
-def client(root, current=None, lab=True):
+def client(root, current=None, lab=True, last=None):
     def vla(msg):
-        return {'ok': True, 'run': {'recording': current} if current else None} if lab else {'ok': False, 'error': 'lab not answering'}
+        if not lab:
+            return {'ok': False, 'error': 'lab not answering'}
+        return {'ok': True, 'run': {'recording': current} if current else None, 'last': last}
     return create_app(FakeMarty(), runs=RunStore(str(root)), vla=vla).test_client()
 
 
@@ -49,7 +55,8 @@ def test_runs_are_listed_newest_first(tmp_path):
 
 
 def test_ten_runs_in_one_second_list_in_the_order_they_ran(tmp_path):
-    names = [record(tmp_path, steps=0) for _ in range(11)]
+    one = RunRecorder(str(tmp_path), now=lambda: NOON, free=lambda: 1e12)
+    names = [record(tmp_path, steps=0, recorder=one) for _ in range(11)]
     assert [r['name'] for r in RunStore(str(tmp_path)).list()] == names[::-1]
 
 
@@ -83,7 +90,15 @@ def test_a_run_without_a_result_is_in_progress_or_interrupted(tmp_path):
     assert client(tmp_path, current=name).get('/api/runs').get_json()['runs'][0]['result'] == 'in progress'
     assert client(tmp_path, current=name).get(f'/api/runs/{name}').get_json()['run']['result'] == 'in progress'
     assert client(tmp_path).get('/api/runs').get_json()['runs'][0]['result'] == 'interrupted'
-    assert client(tmp_path, lab=False).get(f'/api/runs/{name}').get_json()['run']['result'] == 'interrupted'
+
+
+def test_a_run_is_not_called_interrupted_on_a_guess(tmp_path):
+    name = record(tmp_path, finish=False)
+    unknown = client(tmp_path, lab=False).get(f'/api/runs/{name}').get_json()['run']['result']
+    assert unknown == "no result yet (the VLA server isn't answering)"
+    just_ended = client(tmp_path, last={'recording': name, 'result': 'timeout'})   # its run.json comes a moment later
+    assert just_ended.get(f'/api/runs/{name}').get_json()['run']['result'] == 'timeout'
+    assert just_ended.get('/api/runs').get_json()['runs'][0]['result'] == 'timeout'
 
 
 @pytest.mark.parametrize('name', ['..', '%2e%2e%2fserver.json', 'notes', '2027-01-02_12-00-00x', '2020-01-01_00-00-00'])

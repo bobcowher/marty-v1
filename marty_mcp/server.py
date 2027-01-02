@@ -35,6 +35,9 @@ MAX_WAIT_S = 120.0     # run_status(wait_s) cap: an MCP call shouldn't hang for 
 RUNNING = ('running', 'homing')
 MAX_LISTED = 50        # list_runs: a week of testing can be hundreds
 MAX_FRAMES = 12        # view_run: about 30 KB a picture
+OLD_PICTURE_MS = 250   # usually under 100; a run ends at 1000
+NOT_APPLIED = {'pad': "the robot's own pad was driving", 'homing': 'the arm was homing',
+               'pose': 'the arm was going to a saved pose'}   # main.py's action_source
 RUN_NAME = re.compile(r'\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(-\d+)?')
 
 INSTRUCTIONS = """Marty is a robot arm on the user's workbench with a camera on its wrist. Use these tools to \
@@ -43,8 +46,8 @@ there; look_from() and scan() move the arm, which their hands or a half-built pr
 only when another view would help. Frames are 640x360 with focus fixed at far: say when something is too small \
 or blurred to read rather than guessing. run_task() hands the arm to a learned policy for one task; follow it with \
 run_status(wait_s=...) and stop_run() if it goes wrong; list_models() and load_model() switch the policy \
-between runs. When a run fails, view_run() shows why: the pictures the policy acted on, with what it asked for and \
-what the arm did at each; look at the whole run first, then narrow start_s and end_s to where it goes wrong. \
+between runs. When a run fails, view_run() shows why: pictures from the run, with what the policy asked for and \
+what the arm did at each, and which pictures it looked at (it plans several steps from one); look at the whole run first, then narrow start_s and end_s to where it goes wrong. \
 list_runs() has the last week's. Full docs: the station's /docs page."""
 
 LOOKS = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -238,7 +241,8 @@ def describe_run(status, now=time.time):
     last = status.get('last')
     if last:
         lines.append(f"Last run: {last['id']} ({last['text']!r}) ended {last['result']!r} after {last['steps']} steps."
-                     + (f" view_run({last['recording']!r}) shows it." if last.get('recording') else ""))
+                     + (f" view_run({last['recording']!r}) shows it." if last.get('recording') else
+                        " It was not recorded." if 'recording' in last else ""))   # an older server doesn't say
     return ' '.join(lines)
 
 
@@ -258,13 +262,35 @@ def spread(steps, n):
     return [steps[round(i * (len(steps) - 1) / (n - 1))] for i in range(n)]
 
 
-def describe_step(s):
+def looked(step, per_plan):
+    """Whether the policy looked at this step's picture: it does every per_plan steps."""
+    return step['step'] % per_plan == 0 and step['asked'] is not None
+
+
+def choose(steps, n, per_plan):
+    """n steps to show, from those the policy looked at (and the run's end) if there are enough."""
+    best = [s for s in steps if looked(s, per_plan) or s['asked'] is None]
+    return spread(best if len(best) >= n else steps, n)
+
+
+def describe_step(s, per_plan, times):
+    """A picture's caption. times: step -> when, to say when the picture behind a plan was taken."""
     def action(a):
-        return 'none' if a is None else '[' + ', '.join('?' if v is None else f'{v:.2f}' for v in a) + ']'
+        return '[' + ', '.join('?' if v is None else f'{v:.2f}' for v in a) + ']'
     joints = ', '.join(f"{n} {'unknown' if a is None else f'{a:.0f}'}" for n, a in zip(JOINT_NAMES, s['joints']))
     gripper = 'unknown' if s['gripper'] is None else f"{s['gripper']:.2f} (0 open, 1 closed)"
-    return (f"{s['t']:.2f} s, step {s['step']}. Joints: {joints}. Gripper {gripper}.\n"
-            f"Asked: {action(s['asked'])}. Applied: {action(s['applied'])}.")
+    lines = [f"{s['t']:.2f} s, step {s['step']}. Joints: {joints}. Gripper {gripper}."]
+    if s['frame_age_ms'] > OLD_PICTURE_MS:
+        lines.append(f"The picture was {s['frame_age_ms'] / 1000:.1f} s behind the joints.")
+    if s['asked'] is None:
+        return '\n'.join([*lines, "The run ended here."])
+    plan = s['step'] - s['step'] % per_plan
+    when = f" ({times[plan]:.2f} s)" if plan in times else ""
+    lines.append("The policy looked at this picture." if looked(s, per_plan) else
+                 f"The policy didn't look at this one: its action was planned from the picture at step {plan}{when}.")
+    applied = (action(s['applied']) if s['applied'] is not None
+               else f"none, {NOT_APPLIED.get(s.get('driver'), 'the arm was sent nothing')}")
+    return '\n'.join([*lines, f"Asked: {action(s['asked'])}. Applied: {applied}."])
 
 
 def build(station='http://lab.local:8090', fetch=None):
@@ -408,17 +434,23 @@ def build(station='http://lab.local:8090', fetch=None):
     list_runs_ = tool(list_runs_body)
 
     def view_run_body(st, run, start_s, end_s, frames):
-        name = run.strip().replace(' ', '_').replace(':', '-')
+        name, warning = run.strip().replace(' ', '_').replace(':', '-'), []
         if name == 'latest':
             runs = recordings(st)
             if not runs:
                 raise ToolError("No runs recorded yet.")
             name = runs[0]['name']
+            lab = st.lab('GET', 'status')
+            newest = lab.get('run') or lab.get('last') or {}
+            if 'recording' in newest and newest['recording'] is None:
+                warning = [f"The newest run ({newest['text']!r}) was not recorded: this is an older one."]
         status, reply = st.json('GET', f'/api/runs/{name}') if RUN_NAME.fullmatch(name) else (404, {})
         if status != 200:
             raise ToolError(f"There's no recorded run {run!r}. list_runs() shows what there is.")
         found = reply['run']
-        about = [listed(found)]
+        per_plan = found.get('execute_steps') or 1
+        about = [*warning, listed(found),
+                 f"{per_plan} steps per plan: the policy looks at one picture, then acts on that plan for {per_plan} steps."]
         if found.get('dropped'):
             about.append(f"{found['dropped']} steps are missing: the disk couldn't keep up.")
         about.append(f"Video, for the user to open: {station}/runs/{name}/video")
@@ -432,9 +464,10 @@ def build(station='http://lab.local:8090', fetch=None):
         if frames > MAX_FRAMES:
             about.append(f"Showing {MAX_FRAMES} pictures: {MAX_FRAMES} is the most in one call.")
         out = ['\n'.join(about)]
-        for s in spread(shown, min(max(frames, 1), MAX_FRAMES)):
+        times = {s['step']: s['t'] for s in steps}
+        for s in choose(shown, min(max(frames, 1), MAX_FRAMES), per_plan):
             status, _, jpeg = st.fetch('GET', f"/api/runs/{name}/frame/{s['step']}")
-            out.append(describe_step(s))
+            out.append(describe_step(s, per_plan, times))
             out.append(Image(data=jpeg, format='jpeg') if status == 200 else f"(No picture: HTTP {status})")
         return out
     view_run_ = tool(view_run_body)
@@ -485,8 +518,9 @@ def build(station='http://lab.local:8090', fetch=None):
     @server.tool(annotations=LOOKS, structured_output=False)
     async def view_run(run: str = 'latest', start_s: float | None = None, end_s: float | None = None,
                        frames: int = 8):
-        """See why a run went the way it did: pictures the policy acted on, each with the joints, the gripper, the
-        action it asked for and the one the arm was sent ([base, shoulder, elbow, tilt, rotate, gripper], -1..1).
+        """See why a run went the way it did: pictures from it, each with the joints, the gripper, the action
+        the policy asked for and the one the arm was sent ([base, shoulder, elbow, tilt, rotate, gripper], -1..1).
+        The policy plans several steps from one picture; captions say which ones it looked at.
         run is a name from list_runs. frames (up to 12) are spread over start_s..end_s, or the whole run: start
         wide, then narrow the range to where it goes wrong. Moves nothing."""
         return await view_run_(run, start_s, end_s, frames)
