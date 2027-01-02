@@ -147,3 +147,29 @@ def test_brief_dropout_keeps_the_gripper():
     arm.clock.t += 0.5
     arm.step([0] * 6)
     assert arm.gripper is g and not g.closed
+
+
+class MegaWithLines(MockMega):
+    """A Mega with STATE lines waiting; its 6th number is the old PWM servo's angle, always 90."""
+
+    def __init__(self, *lines):
+        super().__init__()
+        self.lines = list(lines)
+
+    @property
+    def in_waiting(self):
+        return len(self.lines)
+
+    def readline(self):
+        return self.lines.pop(0)
+
+
+def test_a_late_state_line_leaves_the_gripper_position_alone():
+    """joint_pos() reads the Mega too, without asking the gripper again (2027-01-02)."""
+    arm = arm_with(gripper=MockGripper(position=3803))
+    arm.get_position()
+    del arm._read_state  # the real one, not make_arm's stub
+    arm.server = MegaWithLines(b'STATE 134 -39 899 2326 1199 90 1373 3238 3882 1271 3119\r\n')
+    arm.joint_pos()
+    assert arm.position == [134, -39, 899, 2326, 1199, 3803]
+    assert arm.encoders == [1373, 3238, 3882, 1271, 3119]
