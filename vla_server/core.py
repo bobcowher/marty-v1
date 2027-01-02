@@ -221,8 +221,7 @@ class VlaServer:
                      'execute_steps': steps, 'started': time.time(), 'steps': 0, 'result': None}
         self._next_id += 1
         self._stop = False
-        recording = self._start_recording()
-        self._run['recording'] = recording.name if recording else None
+        recording = self._run['recording'] = self._start_recording()
         self.run_thread = threading.Thread(target=self._run_worker, args=(self._env, recording), daemon=True)
         self.run_thread.start()
         return {'ok': True, 'id': self._run['id']}
@@ -321,5 +320,12 @@ class VlaServer:
         return {'ok': True, 'marty': 'up' if self._marty_up() else 'down', 'state': state,
                 'execute_steps': self._execute_steps(),
                 'model': {**self._model, 'chunk_size': self.agent.chunk_size if self.agent else None},
-                'run': dict(self._run) if self._run else None,
-                'last': dict(self._last) if self._last else None}
+                'run': self._public(self._run), 'last': self._public(self._last)}
+
+    @staticmethod
+    def _public(run):
+        """A run as the page sees it, naming its recording (None if it couldn't be saved)."""
+        if run is None:
+            return None
+        recording = run['recording']
+        return {**run, 'recording': recording.name if recording and recording.saved else None}

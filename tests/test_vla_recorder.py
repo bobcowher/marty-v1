@@ -37,6 +37,12 @@ def meta(folder):
         return json.load(f)
 
 
+def wait_for(path):
+    deadline = time.monotonic() + 5
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.005)
+
+
 def record(tmp_path, n=2, result='stopped'):
     rec = recorder(tmp_path).start(RUN, '/models/pick.pth')
     for i in range(n):
@@ -73,6 +79,7 @@ def test_run_json_has_no_result_until_the_run_ends(tmp_path):
     rec = recorder(tmp_path).start(RUN, '/models/pick.pth')
     folder = tmp_path / 'runs' / rec.name
     assert rec.name == '2027-01-02_12-00-00'
+    wait_for(folder / 'run.json')
     before = meta(folder)
     assert before['result'] is None and before['task'] == 'pick up the cube' and before['source'] == 'agent'
     assert before['model'] == '/models/pick.pth' and before['execute_steps'] == 8 and before['started'] == NOON
@@ -130,15 +137,37 @@ def test_a_taken_name_gets_a_number(tmp_path):
     assert all(STAMP.fullmatch(n) for n in names)
 
 
-def test_no_recording_when_off_or_short_of_space(tmp_path):
+def test_nothing_is_recorded_when_off(tmp_path):
     assert recorder(tmp_path, keep_days=0).start(RUN, None) is None
-    assert recorder(tmp_path, free=19e9).start(RUN, None) is None
-    assert not os.path.isdir(tmp_path / 'runs') or os.listdir(tmp_path / 'runs') == []
+
+
+def test_short_of_space_there_is_no_recording(tmp_path):
+    rec = recorder(tmp_path, free=19e9).start(RUN, None)
+    rec.step(0, *seen(0, b'A'), [0] * 6, seen(0, b'')[1])
+    rec.finish('done', 1, *seen(1, b'B'))
+    rec.join(5)
+    assert not rec.saved and os.listdir(tmp_path / 'runs') == []
 
 
 def test_a_folder_it_cannot_make_is_no_recording(tmp_path):
     (tmp_path / 'runs').write_text('a file where the folder should be')
-    assert recorder(tmp_path).start(RUN, None) is None
+    rec = recorder(tmp_path).start(RUN, None)
+    rec.finish('done', 1, None, None)
+    rec.join(5)
+    assert not rec.saved
+
+
+def test_starting_never_waits_for_the_disk(tmp_path):
+    gate = threading.Event()
+    r = RunRecorder(str(tmp_path / 'runs'), now=lambda: NOON, free=lambda: gate.wait(10) and 1e12)
+    began = time.monotonic()
+    rec = r.start(RUN, None)
+    rec.step(0, *seen(0, b'A'), [0] * 6, seen(0, b'')[1])
+    rec.finish('done', 1, *seen(1, b'B'))
+    assert time.monotonic() - began < 0.5 and rec.saved   # as far as anyone knows yet
+    gate.set()
+    rec.join(5)
+    assert rec.saved and len(lines(tmp_path / 'runs' / rec.name)) == 2
 
 
 def test_sweep_deletes_only_expired_runs(tmp_path):
@@ -156,6 +185,7 @@ def test_sweep_keeps_the_run_in_progress(tmp_path):
     clock = [NOON]
     r = RunRecorder(str(tmp_path / 'runs'), now=lambda: clock[0], free=lambda: 1e12)
     rec = r.start(RUN, None)
+    wait_for(tmp_path / 'runs' / rec.name / 'run.json')
     clock[0] += 8 * DAY
     r.sweep()
     assert os.listdir(tmp_path / 'runs') == [rec.name]
