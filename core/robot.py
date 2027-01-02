@@ -265,7 +265,9 @@ class Arm():
                 if response.startswith("STATE"):
                     parts = response.split()
                     if len(parts) >= 7:
-                        self.position = [int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]), int(parts[5]), int(parts[6])]
+                        # parts[6] is the Mega's old PWM servo, always 90: the gripper's own
+                        # reading stays (it was published as the gripper now and then)
+                        self.position = [*(int(p) for p in parts[1:6]), self.position[5]]
                     if len(parts) >= 12:
                         self.encoders = [int(p) for p in parts[7:12]]
             except:
